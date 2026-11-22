@@ -4,7 +4,7 @@
   <link rel="icon" type="image/png" href="favicon.png" sizes="32x32">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>MSZ MEDYA v3.4</title>
+  <title>MSZ MEDYA v3.5</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <script src="https://unpkg.com/mqtt@5.3.5/dist/mqtt.min.js"></script>
@@ -213,7 +213,7 @@
       <div class="flex items-center justify-between p-4 border-b border-slate-800">
         <div class="flex items-center gap-2">
           <img src="logo.png" alt="MSZ MEDYA" class="h-8 w-auto object-contain">
-          <span class="text-[10px] font-medium text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full">v3.4</span>
+          <span class="text-[10px] font-medium text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full">v3.5</span>
         </div>
         <button onclick="closeHamburgerMenu()" class="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 flex items-center justify-center transition">
           <i class="fa-solid fa-xmark text-sm"></i>
@@ -226,6 +226,7 @@
         <button onclick="handleBannedClick('users', event); closeHamburgerMenu();" id="nav-users" class="nav-btn w-full px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-3 text-slate-400 hover:bg-slate-800 transition"><i class="fa-solid fa-trophy w-5 text-center"></i><span>Topluluk</span></button>
         <button onclick="handleBannedClick('games', event); closeHamburgerMenu();" id="nav-games" class="nav-btn w-full px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-3 text-slate-400 hover:bg-slate-800 transition"><i class="fa-solid fa-gamepad w-5 text-center"></i><span>Oyunlar</span></button>
         <button onclick="handleBannedClick('canvas', event); closeHamburgerMenu();" id="nav-canvas" class="nav-btn w-full px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-3 text-slate-400 hover:bg-slate-800 transition"><i class="fa-solid fa-code w-5 text-center"></i><span>Canvas</span></button>
+        <button onclick="handleBannedClick('library', event); closeHamburgerMenu();" id="nav-library" class="nav-btn w-full px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-3 text-slate-400 hover:bg-slate-800 transition"><i class="fa-solid fa-book-open w-5 text-center"></i><span>Kütüphane</span></button>
         <button onclick="toggleAiPanel(); closeHamburgerMenu();" class="w-full px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-3 text-slate-400 hover:bg-slate-800 transition"><i class="fa-solid fa-robot w-5 text-center"></i><span>MSZ AI</span></button>
         <button onclick="handleBannedClick('mod', event); closeHamburgerMenu();" id="nav-mod" class="nav-btn hidden w-full px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-3 text-red-400 hover:bg-red-500/10 transition border border-red-500/30"><i class="fa-solid fa-shield-halved w-5 text-center"></i><span>MOD</span></button>
         <button onclick="handleBannedClick('profile', event); closeHamburgerMenu();" id="nav-profile" class="nav-btn w-full px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-3 text-slate-400 hover:bg-slate-800 transition"><i class="fa-solid fa-user w-5 text-center"></i><span>Profilim</span></button>
@@ -559,7 +560,7 @@
         <img src="logo.png" alt="MSZ MEDYA" class="h-12 sm:h-14 mx-auto mb-3 object-contain">
         <div class="flex items-center justify-center gap-2">
           <h1 class="text-xl sm:text-2xl font-bold text-white">Hoş Geldiniz</h1>
-          <span class="text-xs font-medium text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full">v3.4</span>
+          <span class="text-xs font-medium text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full">v3.5</span>
         </div>
       </div>
       <div class="flex bg-slate-950 p-1 rounded-xl mb-5 border border-slate-800">
@@ -604,7 +605,7 @@
     <header class="hidden md:flex sticky top-0 z-40 bg-slate-900/95 backdrop-blur border-b border-slate-800 h-16 items-center justify-between px-6">
       <div class="flex items-center gap-3">
         <img src="logo.png" alt="MSZ MEDYA" class="h-8 w-auto object-contain">
-        <span class="text-[10px] font-medium text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full">v3.4</span>
+        <span class="text-[10px] font-medium text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full">v3.5</span>
       </div>
       <nav class="flex items-center gap-1">
         <button onclick="handleBannedClick('feed', event)" id="nav-feed-desk" class="px-4 py-2 rounded-lg text-sm font-medium bg-blue-500/10 text-blue-400 transition flex items-center gap-2"><i class="fa-solid fa-house"></i> Akış</button>
@@ -613,6 +614,7 @@
         <button onclick="handleBannedClick('users', event)" id="nav-users-desk" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 transition flex items-center gap-2"><i class="fa-solid fa-trophy"></i> Topluluk</button>
         <button onclick="handleBannedClick('games', event)" id="nav-games-desk" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 transition flex items-center gap-2"><i class="fa-solid fa-gamepad"></i> Oyunlar</button>
         <button onclick="handleBannedClick('canvas', event)" id="nav-canvas-desk" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 transition flex items-center gap-2"><i class="fa-solid fa-code"></i> Canvas</button>
+        <button onclick="handleBannedClick('library', event)" id="nav-library-desk" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 transition flex items-center gap-2"><i class="fa-solid fa-book-open"></i> Kütüphane</button>
         <button onclick="handleBannedClick('profile', event)" id="nav-profile-desk" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 transition flex items-center gap-2"><i class="fa-solid fa-user"></i> Profilim</button>
         <button onclick="toggleAiPanel()" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 transition flex items-center gap-2"><i class="fa-solid fa-robot"></i> AI</button>
         <button onclick="handleBannedClick('mod', event)" id="nav-mod-desk" class="hidden px-4 py-2 rounded-lg text-sm font-medium text-red-400 hover:bg-red-500/10 transition flex items-center gap-2 border border-red-500/30"><i class="fa-solid fa-shield-halved"></i> MOD</button>
@@ -643,7 +645,7 @@
       <button onclick="toggleHamburgerMenu()" class="w-10 h-10 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center"><i class="fa-solid fa-bars"></i></button>
       <div class="flex items-center gap-2">
         <img src="logo.png" alt="MSZ MEDYA" class="h-7 w-auto object-contain">
-        <span class="text-[9px] font-medium text-blue-400 bg-blue-500/10 px-1.5 py-0.5 rounded-full">v3.4</span>
+        <span class="text-[9px] font-medium text-blue-400 bg-blue-500/10 px-1.5 py-0.5 rounded-full">v3.5</span>
       </div>
       <div class="flex items-center gap-1">
         <button onclick="handleBannedClick('notifications', event)" class="relative w-10 h-10 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center"><i class="fa-regular fa-bell"></i><span id="notification-badge-mob" class="hidden absolute -top-1 -right-1 min-w-[16px] h-[16px] bg-red-500 text-white text-[9px] rounded-full flex items-center justify-center font-bold px-1">0</span></button>
@@ -698,7 +700,6 @@
               <button onclick="handleBannedClick('following')" class="bg-slate-950 rounded-lg p-2 text-center border border-slate-800 hover:border-blue-500/50 transition"><div id="sidebar-user-count" class="text-sm font-bold text-white">0</div><div class="text-[9px] text-slate-500 uppercase">Takip</div></button>
             </div>
             <button onclick="handleBannedClick('edit-profile')" class="w-full py-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold rounded-xl transition">Profili Düzenle</button>
-            <button onclick="handleTikButtonClick()" class="w-full mt-2 py-2 bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white text-xs font-semibold rounded-xl transition">Tik Al / Kontrol Et</button>
           </div>
           <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-sm">
             <h3 class="text-xs font-bold text-white mb-2">Sistem</h3>
@@ -853,6 +854,77 @@
         </div>
       </div>
 
+
+      <!-- LIBRARY (Kodx) -->
+      <div id="tab-content-library" class="hidden space-y-3">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-bold text-white flex items-center gap-2"><i class="fa-solid fa-book-open text-violet-400"></i> Kod Kütüphanesi</h2>
+            <span id="library-count" class="text-[10px] text-slate-500">0 Kod</span>
+          </div>
+          <button onclick="openLibraryAddModal()" class="px-3 py-1.5 bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-semibold rounded-lg transition"><i class="fa-solid fa-plus mr-1"></i>Kod Ekle</button>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 text-center">
+            <div id="lib-stat-count" class="text-lg font-bold text-white">0</div>
+            <div class="text-[9px] text-slate-500 uppercase">Kod</div>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 text-center">
+            <div id="lib-stat-tags" class="text-lg font-bold text-white">0</div>
+            <div class="text-[9px] text-slate-500 uppercase">Etiket</div>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 text-center">
+            <div id="lib-stat-authors" class="text-lg font-bold text-white">0</div>
+            <div class="text-[9px] text-slate-500 uppercase">Yazar</div>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 text-center">
+            <div id="lib-stat-score" class="text-lg font-bold text-violet-400">0</div>
+            <div class="text-[9px] text-slate-500 uppercase">Toplam Puan</div>
+          </div>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+          <div class="relative flex-1">
+            <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-xs"></i>
+            <input id="library-search" type="text" oninput="filterLibrarySearch()" placeholder="Kod, etiket veya yazar ara..." class="w-full pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-600 focus:outline-none focus:border-violet-500">
+          </div>
+          <div class="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-lg p-1">
+            <button type="button" onclick="setLibrarySort('score')" id="lib-sort-score" class="px-2.5 py-1.5 rounded-md text-[11px] font-semibold bg-violet-600 text-white">Puan</button>
+            <button type="button" onclick="setLibrarySort('new')" id="lib-sort-new" class="px-2.5 py-1.5 rounded-md text-[11px] font-semibold text-slate-400 hover:text-white">Yeni</button>
+            <button type="button" onclick="setLibrarySort('title')" id="lib-sort-title" class="px-2.5 py-1.5 rounded-md text-[11px] font-semibold text-slate-400 hover:text-white">A-Z</button>
+          </div>
+        </div>
+        <div id="library-chip-row" class="flex flex-wrap gap-1.5"></div>
+        <div id="library-container" class="grid grid-cols-1 lg:grid-cols-2 gap-3"></div>
+      </div>
+
+      <!-- KOD EKLE MODAL -->
+      <div id="library-add-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[100] items-center justify-center p-3 hidden" style="display:none" onclick="closeLibraryAddModal()">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-5 shadow-xl custom-scrollbar" onclick="event.stopPropagation()">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="font-bold text-sm text-white"><i class="fa-solid fa-code text-violet-400 mr-2"></i>Kod Paylaş</h3>
+            <button onclick="closeLibraryAddModal()" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 flex items-center justify-center"><i class="fa-solid fa-xmark text-xs"></i></button>
+          </div>
+          <div id="library-user-preview" class="flex items-center gap-2 mb-3 p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-400"></div>
+          <div class="space-y-3">
+            <div>
+              <label class="text-[10px] text-slate-500 uppercase font-semibold mb-1 block">Başlık *</label>
+              <input id="lib-inp-title" maxlength="80" placeholder="Örn: Responsive Navbar" class="w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white placeholder-slate-600 focus:border-violet-500 focus:outline-none">
+            </div>
+            <div>
+              <label class="text-[10px] text-slate-500 uppercase font-semibold mb-1 block">Kod *</label>
+              <textarea id="lib-inp-code" rows="8" placeholder="Kodunu buraya yapıştır..." class="w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-emerald-300 font-mono placeholder-slate-600 focus:border-violet-500 focus:outline-none"></textarea>
+              <div id="lib-char-count" class="text-[10px] text-slate-500 text-right mt-1 font-mono">0 karakter</div>
+            </div>
+            <div>
+              <label class="text-[10px] text-slate-500 uppercase font-semibold mb-1 block">Etiketler * (en az 1)</label>
+              <input id="lib-tag-search" type="text" oninput="filterLibraryTagPicker()" placeholder="Etiket ara..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-600 focus:outline-none focus:border-violet-500 mb-2">
+              <div id="lib-tag-picker" class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-2 bg-slate-950 border border-slate-800 rounded-xl custom-scrollbar"></div>
+            </div>
+            <button type="button" id="lib-submit-btn" onclick="submitLibraryCode()" disabled class="w-full py-2.5 bg-violet-600 hover:bg-violet-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-medium rounded-xl text-sm transition">Paylaş</button>
+          </div>
+        </div>
+      </div>
+
       <!-- MOD -->
       <div id="tab-content-mod" class="hidden space-y-3">
         <div class="bg-red-500/10 border border-red-500/30 rounded-xl p-3">
@@ -890,7 +962,6 @@
               </div>
               <div class="flex gap-2 mt-3 justify-center sm:justify-start">
                 <button onclick="handleBannedClick('edit-profile')" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold rounded-lg">Profili Düzenle</button>
-                <button onclick="handleTikButtonClick()" class="px-3 py-2 bg-gradient-to-r from-blue-600 to-purple-600 text-white text-xs font-semibold rounded-lg">Tik</button>
               </div>
             </div>
           </div>
