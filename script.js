@@ -62,7 +62,7 @@ const TOPICS = {
 const POST_COOLDOWN_MS = 180000;
 const MAX_POSTS = 100;
 const DB_NAME = 'MSZMedyaDB';
-const DB_VERSION = 6;
+const DB_VERSION = 7;
 const USER_COLORS = ['bg-blue-600', 'bg-indigo-600', 'bg-emerald-600', 'bg-purple-600', 'bg-rose-600', 'bg-amber-600'];
 const PRESENCE_INTERVAL_MS = 30000;
 const BAN_MIN_HOURS = 1;
@@ -224,6 +224,7 @@ let currentUser = null, mqttClient = null, activeTab = 'feed', selectedDmUser = 
 let tempAvatarBase64 = null, isMqttConnected = false, isDBReady = false, lastPostTime = 0, selectedGroupId = null;
 let usersDb = {}, postsDb = [], dmsDb = [], commentsDb = [], groupsDb = [], groupChatsDb = {};
 let dmRequestsDb = [], bannedUsers = [], gamesDb = [], gamesViewMode = 'all'; // all | mine
+let codesDb = [], librarySort = 'score', libraryQuery = '', libraryActiveTag = 'all', librarySelectedTags = new Set();
 let notifications = [], notificationCount = 0, dmUnreadCounts = {}, dmLastMessageTime = {};
 let db = null, followersModalTarget = null, followingModalTarget = null;
 let presenceInterval = null, banCheckInterval = null;
@@ -360,7 +361,7 @@ function openDatabase() {
     req.onsuccess = () => { db = req.result; isDBReady = true; resolve(db); };
     req.onupgradeneeded = (e) => {
       const d = e.target.result;
-      const stores = ['users', 'posts', 'comments', 'messages', 'groups', 'group_chats', 'dm_requests', 'banned_users', 'games'];
+      const stores = ['users', 'posts', 'comments', 'messages', 'groups', 'group_chats', 'dm_requests', 'banned_users', 'games', 'codes'];
       stores.forEach(name => {
         if (!d.objectStoreNames.contains(name)) {
           const keyPath = name === 'users' ? 'username' : 'id';
@@ -433,14 +434,15 @@ const saveBannedUsersToDB = () => saveToDBAll('banned_users', bannedUsers);
 
 async function loadAllFromDB() {
   try {
-    const [users, posts, comments, messages, groups, dmReqs, bans, games] = await Promise.all([
+    const [users, posts, comments, messages, groups, dmReqs, bans, games, codes] = await Promise.all([
       getAllFromDB('users'), getAllFromDB('posts'), getAllFromDB('comments'),
       getAllFromDB('messages'), getAllFromDB('groups'), getAllFromDB('dm_requests'),
-      getAllFromDB('banned_users'), getAllFromDB('games').catch(() => [])
+      getAllFromDB('banned_users'), getAllFromDB('games').catch(() => []),
+      getAllFromDB('codes').catch(() => [])
     ]);
     const usersObj = {};
     users.forEach(u => usersObj[u.username] = u);
-    return { users: usersObj, posts, comments, messages, groups, dmReqs, bans, games };
+    return { users: usersObj, posts, comments, messages, groups, dmReqs, bans, games, codes };
   } catch (e) {
     console.error('Yükleme hatası:', e);
     return null;
@@ -855,8 +857,8 @@ function sanitizeUserObj(u) {
 // ============================================================
 function playTikAnimation() { openTikModal(); }
 function handleTikButtonClick() {
-  if (isBanned()) { showToast('🚫 Banlıyken tik alamazsın!', 'error'); return; }
-  playTikAnimation();
+  // Tik alma kapalı — tikler Firebase üzerinden verilir
+  showToast('Tik alma kapalı. Tik yetkili tarafından atanır.', 'info');
 }
 
 // ============================================================
@@ -1629,7 +1631,7 @@ async function launchMainApp() {
     const mainApp = $('main-app');
     if (authScreen) authScreen.classList.add('hidden');
     if (mainApp) mainApp.classList.remove('hidden');
-    console.log('🚀 MSZ MEDYA v3.4!', currentUser?.username);
+    console.log('🚀 MSZ MEDYA v3.5!', currentUser?.username);
     loadAnimationSettings();
     updateUserUI();
     updateModUI();
@@ -1657,7 +1659,7 @@ async function launchMainApp() {
     const iframe = $('ai-frame');
     if (iframe) iframe.onload = () => sendAiLimitToFrame();
 
-    logSystem('Ana uygulama başlatıldı (v3.4)');
+    logSystem('Ana uygulama başlatıldı (v3.5)');
 
     // Eski hesaplarda ülke / doğum tarihi yoksa zorunlu tamamlat
     if (currentUser && (!currentUser.country || !currentUser.birthDate)) {
@@ -2337,7 +2339,7 @@ function switchTab(tab) {
   activeTab = tab;
 
   // Desktop
-  ['feed','messages','groups','users','games','canvas','profile','mod'].forEach(t => {
+  ['feed','messages','groups','users','games','canvas','library','profile','mod'].forEach(t => {
     const el = $(`nav-${t}-desk`);
     if (!el) return;
     el.className = 'px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 transition flex items-center gap-2';
@@ -2350,7 +2352,7 @@ function switchTab(tab) {
   }
 
   // Mobile
-  ['feed','messages','groups','users','games','canvas','mod','profile'].forEach(t => {
+  ['feed','messages','groups','users','games','canvas','library','mod','profile'].forEach(t => {
     const el = $(`nav-${t}`);
     if (!el) return;
     el.className = 'nav-btn w-full px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-3 text-slate-400 hover:bg-slate-800 transition relative';
@@ -2359,7 +2361,7 @@ function switchTab(tab) {
   if (activeMob) activeMob.className = 'nav-btn w-full px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-3 bg-blue-500/10 text-blue-400 transition relative';
 
   // Content
-  const contentIds = ['tab-content-feed','tab-content-messages','tab-content-groups','tab-content-users','tab-content-games','tab-content-canvas','tab-content-mod','tab-content-profile'];
+  const contentIds = ['tab-content-feed','tab-content-messages','tab-content-groups','tab-content-users','tab-content-games','tab-content-canvas','tab-content-library','tab-content-mod','tab-content-profile'];
   contentIds.forEach(id => { const el = $(id); if (el) el.classList.add('hidden'); });
   const activeContent = $(`tab-content-${tab}`);
   if (activeContent) activeContent.classList.remove('hidden');
@@ -2376,6 +2378,7 @@ function switchTab(tab) {
   else if (tab === 'users') renderUsersLeaderboard();
   else if (tab === 'games') renderGames();
   else if (tab === 'canvas') { renderCanvasUI(); }
+  else if (tab === 'library') renderLibrary();
   else if (tab === 'mod') renderModPanel();
   else if (tab === 'profile') renderProfileTab();
 }
@@ -3634,12 +3637,374 @@ async function confirmModBan() {
   closeModBanModal();
 }
 
+
+// ============================================================
+// KOD KÜTÜPHANESİ (Kodx entegrasyonu)
+// ============================================================
+const LIBRARY_TAGS = [
+  'html','css','javascript','typescript','react','vue',
+  'python','c++','c#','java','php','go','rust','swift',
+  'sql','mongodb','bash','git','docker','node.js',
+  'api','algoritma','veri-yapısı','regex','ui','animasyon',
+  'performans','güvenlik','test','utility'
+];
+const LIBRARY_TAG_ICONS = {
+  'html':'🌐','css':'🎨','javascript':'🟨','typescript':'🔷','react':'⚛️',
+  'vue':'💚','python':'🐍','c++':'⚙️','c#':'🎯','java':'☕','php':'🐘',
+  'go':'🐹','rust':'🦀','swift':'🕊️','sql':'🗄️','mongodb':'🍃',
+  'bash':'💻','git':'🌿','docker':'🐳','node.js':'🟢','api':'🔌',
+  'algoritma':'🧮','veri-yapısı':'📊','regex':'🔍','ui':'🎭',
+  'animasyon':'✨','performans':'⚡','güvenlik':'🛡️','test':'🧪','utility':'🧰'
+};
+
+const saveCodesToDB = () => {
+  try { return saveToDBAll('codes', codesDb); } catch (e) { return Promise.resolve(); }
+};
+async function saveCodeToFirebase(code) {
+  try { await set(ref(rtdb, 'codes/' + code.id), code); } catch (e) { console.error('code save fb', e); }
+}
+async function loadCodesFromFirebase() {
+  try {
+    const snap = await get(ref(rtdb, 'codes'));
+    if (!snap.exists()) return [];
+    return Object.values(snap.val()).filter(c => c && c.id);
+  } catch (e) { return []; }
+}
+async function removeCodeFromFirebase(id) {
+  try { await remove(ref(rtdb, 'codes/' + id)); } catch (e) {}
+}
+
+function libraryCodeScore(c) {
+  const likes = Array.isArray(c.likes) ? c.likes.length : 0;
+  const dislikes = Array.isArray(c.dislikes) ? c.dislikes.length : 0;
+  const hearts = Array.isArray(c.hearts) ? c.hearts.length : 0;
+  return likes - dislikes + hearts * 5;
+}
+
+function getFilteredLibraryCodes() {
+  const q = (libraryQuery || '').trim().toLowerCase();
+  let list = (codesDb || []).slice();
+  if (libraryActiveTag !== 'all') {
+    list = list.filter(c => Array.isArray(c.tags) && c.tags.includes(libraryActiveTag));
+  }
+  if (q) {
+    list = list.filter(c => {
+      const title = (c.title || '').toLowerCase();
+      const code = (c.code || '').toLowerCase();
+      const author = (c.author?.fullname || c.author?.username || '').toLowerCase();
+      const tags = (c.tags || []).join(' ').toLowerCase();
+      return title.includes(q) || code.includes(q) || author.includes(q) || tags.includes(q);
+    });
+  }
+  if (librarySort === 'score') {
+    list.sort((a, b) => libraryCodeScore(b) - libraryCodeScore(a) || (b.createdAt || 0) - (a.createdAt || 0));
+  } else if (librarySort === 'new') {
+    list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  } else {
+    list.sort((a, b) => (a.title || '').localeCompare(b.title || '', 'tr'));
+  }
+  return list;
+}
+
+function renderLibraryStats(list) {
+  const tagSet = new Set();
+  const authorSet = new Set();
+  let totalScore = 0;
+  (codesDb || []).forEach(c => {
+    (c.tags || []).forEach(t => tagSet.add(t));
+    if (c.author?.username) authorSet.add(c.author.username);
+    totalScore += libraryCodeScore(c);
+  });
+  const sc = $('lib-stat-count'); if (sc) sc.innerText = String((codesDb || []).length);
+  const st = $('lib-stat-tags'); if (st) st.innerText = String(tagSet.size);
+  const sa = $('lib-stat-authors'); if (sa) sa.innerText = String(authorSet.size);
+  const ss = $('lib-stat-score'); if (ss) ss.innerText = String(totalScore);
+  const lc = $('library-count'); if (lc) lc.innerText = list.length + ' Kod';
+}
+
+function renderLibraryChips() {
+  const row = $('library-chip-row');
+  if (!row) return;
+  const tagSet = new Set();
+  (codesDb || []).forEach(c => (c.tags || []).forEach(t => tagSet.add(t)));
+  if (tagSet.size === 0) { row.innerHTML = ''; return; }
+  const sorted = [...tagSet].sort();
+  const parts = [];
+  parts.push(`<button type="button" class="lib-chip ${libraryActiveTag === 'all' ? 'active' : ''}" onclick="setLibraryTag('all')">Tümü <span class="count">${(codesDb||[]).length}</span></button>`);
+  sorted.forEach(tag => {
+    const count = (codesDb || []).filter(c => (c.tags || []).includes(tag)).length;
+    const icon = LIBRARY_TAG_ICONS[tag] || '#';
+    parts.push(`<button type="button" class="lib-chip ${libraryActiveTag === tag ? 'active' : ''}" onclick="setLibraryTag('${escapeHtml(tag)}')">${icon} #${escapeHtml(tag)} <span class="count">${count}</span></button>`);
+  });
+  row.innerHTML = parts.join('');
+}
+
+function createLibraryCard(c, isTop) {
+  const score = libraryCodeScore(c);
+  const likes = Array.isArray(c.likes) ? c.likes : [];
+  const dislikes = Array.isArray(c.dislikes) ? c.dislikes : [];
+  const hearts = Array.isArray(c.hearts) ? c.hearts : [];
+  const me = currentUser?.username;
+  const liked = me && likes.includes(me);
+  const disliked = me && dislikes.includes(me);
+  const hearted = me && hearts.includes(me);
+  const canHeart = currentUser && currentUser.hasTik;
+  const isOwner = me && c.author?.username === me;
+  const authorUser = ensureUserExists(c.author?.username || 'anon', {
+    fullname: c.author?.fullname,
+    avatarUrl: c.author?.avatarUrl
+  });
+  const tagsHTML = (c.tags || []).map(t => `<span class="lib-tag-pill">#${escapeHtml(t)}</span>`).join('');
+  return `<article class="lib-code-card ${isTop ? 'gold' : ''}" data-id="${escapeHtml(c.id)}">
+    ${isTop ? `<div class="lib-gold-banner"><i class="fa-solid fa-crown"></i> Lider</div>` : ''}
+    <div class="lib-card-header">
+      <div class="min-w-0 flex-1">
+        <div class="lib-card-title">${escapeHtml(c.title)}</div>
+        <div class="flex flex-wrap gap-1 mt-1">${tagsHTML}</div>
+      </div>
+      <div class="flex items-center gap-1 shrink-0">
+        <button type="button" onclick="copyLibraryCode('${escapeHtml(c.id)}')" class="px-2.5 py-1.5 bg-slate-800 hover:bg-violet-600 text-slate-300 hover:text-white text-[10px] font-bold rounded-lg transition"><i class="fa-regular fa-copy mr-1"></i>Kopyala</button>
+        ${isOwner ? `<button type="button" onclick="deleteLibraryCode('${escapeHtml(c.id)}')" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-red-600/20 text-slate-400 hover:text-red-400 flex items-center justify-center transition" title="Sil"><i class="fa-solid fa-trash text-[10px]"></i></button>` : ''}
+      </div>
+    </div>
+    <pre class="lib-code-block custom-scrollbar">${escapeHtml(c.code)}</pre>
+    <div class="lib-card-footer">
+      <div class="flex items-center gap-2 min-w-0 cursor-pointer" onclick="openPublicProfileModal('${escapeHtml(c.author?.username || '')}')">
+        <div class="w-6 h-6 shrink-0">${renderAvatar(authorUser, 'w-6 h-6 text-[9px]')}</div>
+        <span class="text-[10px] text-slate-400 truncate"><strong class="text-slate-300">${escapeHtml(c.author?.fullname || c.author?.username || 'Anonim')}</strong></span>
+        ${c.author?.hasTik ? showTikBadge(ensureUserExists(c.author.username, c.author)) : ''}
+      </div>
+      <div class="flex items-center gap-1 flex-wrap">
+        <button type="button" class="lib-vote-btn ${liked ? 'active-up' : ''}" onclick="voteLibraryCode('${escapeHtml(c.id)}','like')" title="+1"><i class="fa-solid fa-thumbs-up"></i>+1</button>
+        <button type="button" class="lib-vote-btn ${disliked ? 'active-down' : ''}" onclick="voteLibraryCode('${escapeHtml(c.id)}','dislike')" title="-1"><i class="fa-solid fa-thumbs-down"></i>-1</button>
+        <button type="button" class="lib-vote-btn ${hearted ? 'active-heart' : ''}" onclick="voteLibraryCode('${escapeHtml(c.id)}','heart')" title="Kalp +5 (Tik gerekli)" ${!canHeart ? 'disabled' : ''}><i class="fa-solid fa-heart"></i>+5</button>
+        <span class="lib-score-badge"><i class="fa-solid fa-star text-[9px]"></i> ${score}</span>
+      </div>
+    </div>
+  </article>`;
+}
+
+function renderLibrary() {
+  const container = $('library-container');
+  if (!container) return;
+  const list = getFilteredLibraryCodes();
+  renderLibraryChips();
+  renderLibraryStats(list);
+
+  // sort button styles
+  ['score','new','title'].forEach(s => {
+    const btn = $(`lib-sort-${s}`);
+    if (!btn) return;
+    if (librarySort === s) {
+      btn.className = 'px-2.5 py-1.5 rounded-md text-[11px] font-semibold bg-violet-600 text-white';
+    } else {
+      btn.className = 'px-2.5 py-1.5 rounded-md text-[11px] font-semibold text-slate-400 hover:text-white';
+    }
+  });
+
+  if (list.length === 0) {
+    container.innerHTML = `<div class="col-span-full p-10 text-center text-slate-500 text-xs bg-slate-900 border border-dashed border-slate-800 rounded-xl">
+      <div class="text-3xl mb-2">📭</div>
+      <div class="font-semibold text-slate-300 mb-1">${(codesDb||[]).length === 0 ? 'Henüz kod eklenmemiş' : 'Sonuç bulunamadı'}</div>
+      <p class="mb-3">${(codesDb||[]).length === 0 ? 'İlk kodu sen paylaş, topluluğa katkıda bulun!' : 'Farklı bir arama veya etiket dene.'}</p>
+      ${(codesDb||[]).length === 0 ? '<button onclick="openLibraryAddModal()" class="px-4 py-2 bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold rounded-lg">Kod Ekle</button>' : ''}
+    </div>`;
+    return;
+  }
+  let maxScore = -Infinity, topId = null;
+  list.forEach(c => {
+    const s = libraryCodeScore(c);
+    if (s > maxScore) { maxScore = s; topId = c.id; }
+  });
+  if (maxScore <= 0) topId = null;
+  container.innerHTML = list.map(c => createLibraryCard(c, c.id === topId)).join('');
+}
+
+function setLibrarySort(sort) {
+  librarySort = sort;
+  renderLibrary();
+}
+function setLibraryTag(tag) {
+  libraryActiveTag = tag;
+  renderLibrary();
+}
+function filterLibrarySearch() {
+  const inp = $('library-search');
+  libraryQuery = inp ? inp.value : '';
+  renderLibrary();
+}
+
+async function copyLibraryCode(id) {
+  const c = codesDb.find(x => x.id === id);
+  if (!c) return;
+  try {
+    await navigator.clipboard.writeText(c.code);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = c.code; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch (_) {}
+    ta.remove();
+  }
+  showToast('Kod panoya kopyalandı.', 'success');
+}
+
+async function voteLibraryCode(id, type) {
+  if (!currentUser) return;
+  if (isBanned()) { showToast('Banlıyken oy veremezsin.', 'error'); return; }
+  const c = codesDb.find(x => x.id === id);
+  if (!c) return;
+  if (!Array.isArray(c.likes)) c.likes = [];
+  if (!Array.isArray(c.dislikes)) c.dislikes = [];
+  if (!Array.isArray(c.hearts)) c.hearts = [];
+  const me = currentUser.username;
+
+  if (type === 'heart') {
+    if (!currentUser.hasTik) { showToast('Kalp sadece Tik sahiplerine özel!', 'warning'); return; }
+    if (c.hearts.includes(me)) c.hearts = c.hearts.filter(u => u !== me);
+    else c.hearts.push(me);
+  } else if (type === 'like') {
+    if (c.likes.includes(me)) c.likes = c.likes.filter(u => u !== me);
+    else {
+      c.likes.push(me);
+      c.dislikes = c.dislikes.filter(u => u !== me);
+    }
+  } else if (type === 'dislike') {
+    if (c.dislikes.includes(me)) c.dislikes = c.dislikes.filter(u => u !== me);
+    else {
+      c.dislikes.push(me);
+      c.likes = c.likes.filter(u => u !== me);
+    }
+  }
+  await saveCodesToDB();
+  await saveCodeToFirebase(c);
+  renderLibrary();
+}
+
+async function deleteLibraryCode(id) {
+  if (!currentUser) return;
+  const c = codesDb.find(x => x.id === id);
+  if (!c || c.author?.username !== currentUser.username) {
+    showToast('Sadece kendi kodlarını silebilirsin.', 'warning');
+    return;
+  }
+  if (!confirm('Bu kodu kalıcı olarak silmek istiyor musun?')) return;
+  codesDb = codesDb.filter(x => x.id !== id);
+  await saveCodesToDB();
+  await removeCodeFromFirebase(id);
+  renderLibrary();
+  showToast('Kod silindi.', 'success');
+}
+
+function openLibraryAddModal() {
+  if (!currentUser) return;
+  if (isBanned()) { showToast('Banlıyken kod paylaşamazsın.', 'error'); return; }
+  librarySelectedTags = new Set();
+  const title = $('lib-inp-title'); if (title) title.value = '';
+  const code = $('lib-inp-code'); if (code) code.value = '';
+  const cc = $('lib-char-count'); if (cc) cc.innerText = '0 karakter';
+  const ts = $('lib-tag-search'); if (ts) ts.value = '';
+  renderLibraryTagPicker();
+  validateLibraryForm();
+  const preview = $('library-user-preview');
+  if (preview) {
+    preview.innerHTML = `<div class="w-7 h-7 shrink-0">${renderAvatar(currentUser, 'w-7 h-7 text-[10px]')}</div>
+      <span>Paylaşan: <strong class="text-white">${escapeHtml(currentUser.fullname || currentUser.username)}</strong> @${escapeHtml(currentUser.username)} ${showTikBadge(currentUser)}</span>`;
+  }
+  const m = $('library-add-modal');
+  if (m) { m.classList.remove('hidden'); m.style.display = 'flex'; }
+}
+function closeLibraryAddModal() {
+  const m = $('library-add-modal');
+  if (m) { m.classList.add('hidden'); m.style.display = 'none'; }
+}
+function renderLibraryTagPicker() {
+  const picker = $('lib-tag-picker');
+  if (!picker) return;
+  const q = ($('lib-tag-search')?.value || '').trim().toLowerCase();
+  const parts = [];
+  LIBRARY_TAGS.forEach(tag => {
+    if (q && !tag.toLowerCase().includes(q)) return;
+    const sel = librarySelectedTags.has(tag) ? 'selected' : '';
+    const icon = LIBRARY_TAG_ICONS[tag] || '#';
+    parts.push(`<span class="lib-tag-option ${sel}" data-tag="${tag}" onclick="toggleLibraryTag('${tag}')">${icon} #${tag}</span>`);
+  });
+  picker.innerHTML = parts.length ? parts.join('') : '<span class="text-[11px] text-slate-500 italic p-1">Etiket bulunamadı</span>';
+}
+function filterLibraryTagPicker() { renderLibraryTagPicker(); }
+function toggleLibraryTag(tag) {
+  if (librarySelectedTags.has(tag)) librarySelectedTags.delete(tag);
+  else librarySelectedTags.add(tag);
+  renderLibraryTagPicker();
+  validateLibraryForm();
+}
+function validateLibraryForm() {
+  const title = ($('lib-inp-title')?.value || '').trim();
+  const code = ($('lib-inp-code')?.value || '').trim();
+  const btn = $('lib-submit-btn');
+  if (btn) btn.disabled = !(title && code && librarySelectedTags.size > 0);
+}
+async function submitLibraryCode() {
+  if (!currentUser) return;
+  if (isBanned()) { showToast('Banlıyken kod paylaşamazsın.', 'error'); return; }
+  const title = ($('lib-inp-title')?.value || '').trim();
+  const codeText = ($('lib-inp-code')?.value || '').trim();
+  const tags = [...librarySelectedTags];
+  if (!title || !codeText || tags.length === 0) {
+    showToast('Başlık, kod ve en az bir etiket gerekli.', 'warning');
+    return;
+  }
+  if (codeText.length > 50000) {
+    showToast('Kod çok uzun (max 50.000 karakter).', 'warning');
+    return;
+  }
+  const newCode = {
+    id: 'c_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    title,
+    code: codeText,
+    tags,
+    author: {
+      username: currentUser.username,
+      fullname: currentUser.fullname || currentUser.username,
+      avatarUrl: currentUser.avatarUrl || null,
+      hasTik: !!currentUser.hasTik,
+      tikRengi: currentUser.tikRengi || null,
+      color: currentUser.color || 'bg-blue-600'
+    },
+    likes: [],
+    dislikes: [],
+    hearts: [],
+    createdAt: Date.now()
+  };
+  codesDb.push(newCode);
+  await saveCodesToDB();
+  await saveCodeToFirebase(newCode);
+  closeLibraryAddModal();
+  librarySort = 'new';
+  libraryActiveTag = 'all';
+  libraryQuery = '';
+  const search = $('library-search'); if (search) search.value = '';
+  renderLibrary();
+  showToast('Kod paylaşıldı! 🎉', 'success');
+}
+
+// Live input handlers for library form
+document.addEventListener('input', function(e) {
+  if (e.target && e.target.id === 'lib-inp-code') {
+    const cc = $('lib-char-count');
+    if (cc) cc.innerText = e.target.value.length + ' karakter';
+    validateLibraryForm();
+  }
+  if (e.target && e.target.id === 'lib-inp-title') validateLibraryForm();
+});
+
+
 // ============================================================
 // GLOBAL BINDINGS
 // ============================================================
 
 // ============================================================
-// v3.3 — MSZ AI + BOOT + CANVAS + CODE POSTS
+// v3.5 — MSZ AI + BOOT + CANVAS + CODE POSTS
 // ============================================================
 function openMszAiInNewTab() {
   window.open('https://burak-code.github.io/msz_ai/', '_blank', 'noopener,noreferrer');
@@ -3904,7 +4269,9 @@ Object.assign(window, {
   openMszAiInNewTab,
   handlePostCodeSelect, clearPendingCodeFiles, removePendingCodeFile,
   requestCodeDownload, cancelCodeDownload, confirmCodeDownload, runCodeInCanvas,
-  renderCanvasUI, canvasSelectFile, canvasAddFile, canvasRemoveFile, canvasClearAll, runCanvas, canvasOpenPreviewFullscreen
+  renderCanvasUI, canvasSelectFile, canvasAddFile, canvasRemoveFile, canvasClearAll, runCanvas, canvasOpenPreviewFullscreen,
+  renderLibrary, setLibrarySort, setLibraryTag, filterLibrarySearch, copyLibraryCode, voteLibraryCode, deleteLibraryCode,
+  openLibraryAddModal, closeLibraryAddModal, filterLibraryTagPicker, toggleLibraryTag, submitLibraryCode, validateLibraryForm
 });
 
 // ============================================================
@@ -3925,6 +4292,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       dmRequestsDb = data.dmReqs || [];
       bannedUsers = data.bans || [];
       gamesDb = data.games || [];
+      codesDb = data.codes || [];
       Object.values(usersDb).forEach(u => { if (typeof u.postCount !== 'number') u.postCount = postsDb.filter(p => p.author?.username === u.username).length; });
       await saveUsersToDB();
     }
@@ -4002,6 +4370,17 @@ window.addEventListener('DOMContentLoaded', async () => {
       await saveGamesToDB();
     }
   } catch (e) { console.warn('games fb load', e); }
+
+  try {
+    const remoteCodes = await loadCodesFromFirebase();
+    if (remoteCodes.length) {
+      const map = new Map();
+      codesDb.forEach(c => map.set(c.id, c));
+      remoteCodes.forEach(c => map.set(c.id, c));
+      codesDb = Array.from(map.values());
+      await saveCodesToDB();
+    }
+  } catch (e) { console.warn('codes fb load', e); }
 
   onAuthStateChanged(auth, async fbUser => {
     if (!fbUser || currentUser) return;
