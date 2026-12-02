@@ -4,15 +4,13 @@
   <link rel="icon" type="image/png" href="favicon.png" sizes="32x32">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>MSZ MEDYA v3.5</title>
+  <title>MSZ MEDYA v3.6</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <script src="https://unpkg.com/mqtt@5.3.5/dist/mqtt.min.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
   <style>
-    #ai-panel { transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s; }
-    #ai-panel.dragging { transition: none !important; }
     .anim-fade-up { animation: fadeUp 0.4s ease-out forwards; opacity: 0; transform: translateY(20px); }
     @keyframes fadeUp { to { opacity: 1; transform: translateY(0); } }
     .limit-bar-fill { transition: width 0.3s ease, background-color 0.3s ease; }
@@ -34,6 +32,7 @@
   <!-- BOOT SCREEN (hacker intro) — tamamen bağımsız, script.js beklemez -->
   <div id="boot-screen">
     <div id="boot-text"></div>
+    <button id="boot-skip" type="button" style="position:absolute;top:16px;right:16px;padding:8px 16px;border:1px solid #16a34a;color:#22c55e;background:rgba(0,0,0,.6);border-radius:8px;font-family:inherit;font-size:12px;cursor:pointer;z-index:10001;">Atla ⏭</button>
     <div id="boot-sound-hint" style="position:absolute;bottom:24px;left:0;right:0;text-align:center;color:#16a34a;font-size:12px;opacity:.8;display:none;">🔊 Ses için ekrana dokun veya bir tuşa bas</div>
   </div>
   <script>
@@ -43,6 +42,7 @@
     if (!screen || !textEl) return;
 
     function hide() {
+      skipped = true;
       screen.classList.add('hidden');
       screen.style.display = 'none';
       screen.style.pointerEvents = 'none';
@@ -51,7 +51,11 @@
     }
 
     // Mutlak güvenlik: 3.5 sn sonra ne olursa olsun kapat
-    setTimeout(hide, 20000);
+    setTimeout(hide, 12000);
+    var skipped = false;
+    var skipBtn = document.getElementById('boot-skip');
+    if (skipBtn) skipBtn.addEventListener('click', function (e) { e.stopPropagation(); hide(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' || e.key === 'Enter') hide(); });
 
     var lines = [
       'Welcome to were programming media!',
@@ -79,6 +83,9 @@
       document.addEventListener(ev, unlockAudio, { passive: true });
     });
     unlockAudio();
+    window.addEventListener('load', unlockAudio);
+    document.addEventListener('visibilitychange', unlockAudio);
+    setTimeout(unlockAudio, 100);
     setTimeout(refreshHint, 150);
 
     function beep(freq, dur, vol) {
@@ -102,9 +109,10 @@
     var i = 0, char = 0, full = '';
 
     function type() {
+      if (skipped) return;
       try {
         if (i >= lines.length) {
-          setTimeout(explode, 800);
+          setTimeout(explode, 400);
           return;
         }
         var line = lines[i];
@@ -117,13 +125,13 @@
             beep((line.charAt(0) === '>' ? 520 : 700) + Math.random() * 260, 0.035, 0.045);
           }
           char++;
-          setTimeout(type, line.charAt(0) === '>' ? 60 : 50);
+          setTimeout(type, line.charAt(0) === '>' ? 35 : 30);
         } else {
           full += line + '\n';
           if (line.length) beep(380, 0.09, 0.05);
           i++;
           char = 0;
-          setTimeout(type, 700);
+          setTimeout(type, 350);
         }
       } catch (e) {
         hide();
@@ -131,6 +139,7 @@
     }
 
     function explode() {
+      if (skipped) return;
       try {
         var chars = '01<>{}[];:/\\|$#@*&';
         beep(1100, 0.18, 0.06);
@@ -158,7 +167,7 @@
         textEl.style.transition = 'opacity 0.3s, transform 0.35s';
         textEl.style.opacity = '0';
         textEl.style.transform = 'scale(1.12)';
-        setTimeout(hide, 1500);
+        setTimeout(hide, 900);
       } catch (e) {
         hide();
       }
@@ -171,25 +180,6 @@
 
   <!-- TOAST -->
   <div id="toast-container" class="fixed top-3 right-3 left-3 sm:left-auto z-[120] flex flex-col gap-2 sm:max-w-sm pointer-events-none"></div>
-
-  <!-- AI PANEL (sadeleştirilmiş) -->
-  <div id="ai-panel" class="fixed bottom-3 right-2 left-2 sm:left-auto sm:right-4 w-auto sm:w-[360px] h-[65vh] sm:h-[480px] max-h-[80vh] bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl flex-col hidden z-[80] overflow-hidden ai-panel">
-    <div id="ai-header" class="cursor-grab active:cursor-grabbing bg-slate-800 border-b border-slate-700 p-3 flex items-center justify-between shrink-0 select-none">
-      <div class="flex items-center gap-2 cursor-pointer" onclick="openMszAiInNewTab()" title="Yeni sekmede aç">
-        <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-purple-600 to-blue-600 flex items-center justify-center shadow"><i class="fa-solid fa-robot text-white text-sm"></i></div>
-        <span class="font-bold text-sm text-white">MSZ AI</span>
-        <i class="fa-solid fa-arrow-up-right-from-square text-[10px] text-slate-500"></i>
-      </div>
-      <button onclick="closeAiPanel()" class="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-700 transition"><i class="fa-solid fa-xmark"></i></button>
-    </div>
-    <div class="flex-1 relative bg-slate-950 flex flex-col min-h-0">
-      <iframe id="ai-frame" src="https://burak-code.github.io/msz_ai/" class="w-full h-full border-0"></iframe>
-    </div>
-    <div class="bg-slate-900 border-t border-slate-700 px-3 py-2 shrink-0 flex items-center justify-between gap-2 text-[10px]">
-      <span class="text-slate-500">Sadece mesajlaş</span>
-      <button onclick="openMszAiInNewTab()" class="text-purple-400 hover:text-purple-300 font-medium">Tam ekran ↗</button>
-    </div>
-  </div>
 
   <!-- BAN UYARI -->
   <div id="ban-warning-modal" class="fixed inset-0 bg-slate-950/90 backdrop-blur-md z-[110] items-center justify-center p-4 hidden" onclick="closeBanWarningModal()">
@@ -213,7 +203,7 @@
       <div class="flex items-center justify-between p-4 border-b border-slate-800">
         <div class="flex items-center gap-2">
           <img src="logo.png" alt="MSZ MEDYA" class="h-8 w-auto object-contain">
-          <span class="text-[10px] font-medium text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full">v3.5</span>
+          <span class="text-[10px] font-medium text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full">v3.6</span>
         </div>
         <button onclick="closeHamburgerMenu()" class="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 flex items-center justify-center transition">
           <i class="fa-solid fa-xmark text-sm"></i>
@@ -227,7 +217,6 @@
         <button onclick="handleBannedClick('games', event); closeHamburgerMenu();" id="nav-games" class="nav-btn w-full px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-3 text-slate-400 hover:bg-slate-800 transition"><i class="fa-solid fa-gamepad w-5 text-center"></i><span>Oyunlar</span></button>
         <button onclick="handleBannedClick('canvas', event); closeHamburgerMenu();" id="nav-canvas" class="nav-btn w-full px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-3 text-slate-400 hover:bg-slate-800 transition"><i class="fa-solid fa-code w-5 text-center"></i><span>Canvas</span></button>
         <button onclick="handleBannedClick('library', event); closeHamburgerMenu();" id="nav-library" class="nav-btn w-full px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-3 text-slate-400 hover:bg-slate-800 transition"><i class="fa-solid fa-book-open w-5 text-center"></i><span>Kütüphane</span></button>
-        <button onclick="toggleAiPanel(); closeHamburgerMenu();" class="w-full px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-3 text-slate-400 hover:bg-slate-800 transition"><i class="fa-solid fa-robot w-5 text-center"></i><span>MSZ AI</span></button>
         <button onclick="handleBannedClick('mod', event); closeHamburgerMenu();" id="nav-mod" class="nav-btn hidden w-full px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-3 text-red-400 hover:bg-red-500/10 transition border border-red-500/30"><i class="fa-solid fa-shield-halved w-5 text-center"></i><span>MOD</span></button>
         <button onclick="handleBannedClick('profile', event); closeHamburgerMenu();" id="nav-profile" class="nav-btn w-full px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-3 text-slate-400 hover:bg-slate-800 transition"><i class="fa-solid fa-user w-5 text-center"></i><span>Profilim</span></button>
       </nav>
@@ -560,7 +549,7 @@
         <img src="logo.png" alt="MSZ MEDYA" class="h-12 sm:h-14 mx-auto mb-3 object-contain">
         <div class="flex items-center justify-center gap-2">
           <h1 class="text-xl sm:text-2xl font-bold text-white">Hoş Geldiniz</h1>
-          <span class="text-xs font-medium text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full">v3.5</span>
+          <span class="text-xs font-medium text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full">v3.6</span>
         </div>
       </div>
       <div class="flex bg-slate-950 p-1 rounded-xl mb-5 border border-slate-800">
@@ -605,7 +594,7 @@
     <header class="hidden md:flex sticky top-0 z-40 bg-slate-900/95 backdrop-blur border-b border-slate-800 h-16 items-center justify-between px-6">
       <div class="flex items-center gap-3">
         <img src="logo.png" alt="MSZ MEDYA" class="h-8 w-auto object-contain">
-        <span class="text-[10px] font-medium text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full">v3.5</span>
+        <span class="text-[10px] font-medium text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full">v3.6</span>
       </div>
       <nav class="flex items-center gap-1">
         <button onclick="handleBannedClick('feed', event)" id="nav-feed-desk" class="px-4 py-2 rounded-lg text-sm font-medium bg-blue-500/10 text-blue-400 transition flex items-center gap-2"><i class="fa-solid fa-house"></i> Akış</button>
@@ -616,7 +605,6 @@
         <button onclick="handleBannedClick('canvas', event)" id="nav-canvas-desk" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 transition flex items-center gap-2"><i class="fa-solid fa-code"></i> Canvas</button>
         <button onclick="handleBannedClick('library', event)" id="nav-library-desk" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 transition flex items-center gap-2"><i class="fa-solid fa-book-open"></i> Kütüphane</button>
         <button onclick="handleBannedClick('profile', event)" id="nav-profile-desk" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 transition flex items-center gap-2"><i class="fa-solid fa-user"></i> Profilim</button>
-        <button onclick="toggleAiPanel()" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 transition flex items-center gap-2"><i class="fa-solid fa-robot"></i> AI</button>
         <button onclick="handleBannedClick('mod', event)" id="nav-mod-desk" class="hidden px-4 py-2 rounded-lg text-sm font-medium text-red-400 hover:bg-red-500/10 transition flex items-center gap-2 border border-red-500/30"><i class="fa-solid fa-shield-halved"></i> MOD</button>
       </nav>
       <div class="flex items-center gap-3">
@@ -645,7 +633,7 @@
       <button onclick="toggleHamburgerMenu()" class="w-10 h-10 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center"><i class="fa-solid fa-bars"></i></button>
       <div class="flex items-center gap-2">
         <img src="logo.png" alt="MSZ MEDYA" class="h-7 w-auto object-contain">
-        <span class="text-[9px] font-medium text-blue-400 bg-blue-500/10 px-1.5 py-0.5 rounded-full">v3.5</span>
+        <span class="text-[9px] font-medium text-blue-400 bg-blue-500/10 px-1.5 py-0.5 rounded-full">v3.6</span>
       </div>
       <div class="flex items-center gap-1">
         <button onclick="handleBannedClick('notifications', event)" class="relative w-10 h-10 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center"><i class="fa-regular fa-bell"></i><span id="notification-badge-mob" class="hidden absolute -top-1 -right-1 min-w-[16px] h-[16px] bg-red-500 text-white text-[9px] rounded-full flex items-center justify-center font-bold px-1">0</span></button>
@@ -665,6 +653,7 @@
                 <textarea id="post-input" placeholder="Neler oluyor? (@etiket)" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-blue-500 resize-none min-h-[70px] max-h-[300px]"></textarea>
                 <div id="post-media-preview" class="mt-2 hidden"></div>
                 <div id="post-code-preview" class="mt-2 hidden"></div>
+                <div id="scheduled-posts-list" class="mt-2 hidden" style="display:none"></div>
                 <div class="flex items-center justify-between mt-2 gap-2">
                   <div class="flex items-center gap-1">
                     <label class="cursor-pointer w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 flex items-center justify-center transition" title="Medya"><i class="fa-solid fa-image text-xs"></i><input type="file" accept="image/*,video/*,audio/*" onchange="handlePostMediaSelect(event)" class="hidden"></label>
@@ -673,7 +662,8 @@
                   </div>
                   <div class="flex items-center gap-2">
                     <span id="char-counter" class="text-[10px] text-slate-500 font-mono">0 / 280</span>
-                    <button onclick="submitPost()" class="px-3 sm:px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-xl transition">Paylaş</button>
+                    <button id="schedule-btn" type="button" onclick="openScheduleModal()" title="Gönderiyi planla" class="h-8 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 flex items-center gap-1 text-[10px] font-semibold transition"><i class="fa-regular fa-clock text-xs"></i><span id="schedule-chip" class="hidden"></span></button>
+                    <button id="submit-post-btn" onclick="submitPost()" class="px-3 sm:px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-xl transition">Paylaş</button>
                   </div>
                 </div>
               </div>
@@ -828,6 +818,7 @@
           <div class="flex items-center gap-2">
             <button onclick="canvasAddFile()" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold rounded-lg transition"><i class="fa-solid fa-plus mr-1"></i>Dosya</button>
             <button onclick="canvasClearAll()" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-400 text-[11px] font-semibold rounded-lg transition">Temizle</button>
+            <button onclick="canvasDownloadZip()" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold rounded-lg transition" title="Tüm dosyaları ZIP olarak indir"><i class="fa-solid fa-file-zipper mr-1"></i>ZIP</button>
             <button onclick="runCanvas()" class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg shadow transition flex items-center gap-1.5"><i class="fa-solid fa-play"></i> Çalıştır</button>
           </div>
         </div>
@@ -842,6 +833,13 @@
                 <span class="text-emerald-400 font-bold text-sm">Dosyayı bırak</span>
               </div>
             </div>
+            <div class="shrink-0 flex items-center gap-2 px-2 py-1.5 border-t border-slate-800 bg-slate-950/60">
+              <span class="text-[9px] text-slate-500 uppercase font-semibold mr-1">AI</span>
+              <a href="https://gemini.google.com/" target="_blank" rel="noopener noreferrer" title="Gemini" class="canvas-ai-link"><img src="https://www.google.com/s2/favicons?domain=gemini.google.com&sz=64" alt="Gemini" onerror="this.replaceWith(document.createTextNode('G'))"></a>
+              <a href="https://claude.ai/" target="_blank" rel="noopener noreferrer" title="Claude" class="canvas-ai-link"><img src="https://www.google.com/s2/favicons?domain=claude.ai&sz=64" alt="Claude" onerror="this.replaceWith(document.createTextNode('C'))"></a>
+              <a href="https://grok.com/" target="_blank" rel="noopener noreferrer" title="Grok" class="canvas-ai-link"><img src="https://www.google.com/s2/favicons?domain=grok.com&sz=64" alt="Grok" onerror="this.replaceWith(document.createTextNode('X'))"></a>
+              <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer" title="ChatGPT" class="canvas-ai-link"><img src="https://www.google.com/s2/favicons?domain=chatgpt.com&sz=64" alt="ChatGPT" onerror="this.replaceWith(document.createTextNode('GPT'))"></a>
+            </div>
           </div>
           <!-- Sağ: Preview -->
           <div class="bg-slate-900 border border-slate-800 rounded-xl flex flex-col overflow-hidden min-h-[280px]">
@@ -849,7 +847,7 @@
               <span class="text-[11px] font-semibold text-slate-400">Önizleme</span>
               <button onclick="canvasOpenPreviewFullscreen()" class="text-[10px] text-slate-500 hover:text-white"><i class="fa-solid fa-expand"></i></button>
             </div>
-            <iframe id="canvas-preview" class="flex-1 w-full bg-white border-0" sandbox="allow-scripts allow-same-origin allow-modals allow-forms"></iframe>
+            <iframe id="canvas-preview" class="flex-1 w-full bg-white border-0" sandbox="allow-scripts allow-modals allow-forms"></iframe>
           </div>
         </div>
       </div>
@@ -984,6 +982,23 @@
       <div class="flex gap-2">
         <button onclick="cancelCodeDownload()" class="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-medium rounded-xl text-sm transition">Hayır, geri dön</button>
         <button onclick="confirmCodeDownload()" class="flex-1 py-2.5 bg-amber-600 hover:bg-amber-500 text-white font-medium rounded-xl text-sm transition">Evet, indir</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gönderi planlama modalı -->
+  <div id="schedule-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[100] items-center justify-center p-3 hidden" style="display:none" onclick="closeScheduleModal()">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-3" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-sm text-white"><i class="fa-regular fa-clock text-amber-400 mr-2"></i>Gönderiyi Planla</h3>
+        <button onclick="closeScheduleModal()" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 flex items-center justify-center"><i class="fa-solid fa-xmark text-xs"></i></button>
+      </div>
+      <p class="text-[11px] text-slate-400">Tarih ve saat seç, sonra <strong class="text-white">Paylaş</strong>'a bas. Gönderi o vakitte yayınlanır.</p>
+      <input id="schedule-datetime" type="datetime-local" class="w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:border-amber-500 focus:outline-none">
+      <p class="text-[10px] text-amber-400/80 bg-amber-500/10 border border-amber-500/20 rounded-lg p-2">Planlı gönderiler bu cihazda saklanır; MSZ MEDYA açıkken yayınlanır. Kapalıysa, bir sonraki açılışta hemen yayınlanır.</p>
+      <div class="flex gap-2">
+        <button onclick="resetSchedule()" class="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold rounded-xl transition">Sıfırla (anında paylaş)</button>
+        <button onclick="applySchedule()" class="flex-1 py-2.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold rounded-xl transition">Saati Ayarla</button>
       </div>
     </div>
   </div>
