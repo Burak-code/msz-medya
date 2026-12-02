@@ -62,7 +62,7 @@ const TOPICS = {
 const POST_COOLDOWN_MS = 180000;
 const MAX_POSTS = 100;
 const DB_NAME = 'MSZMedyaDB';
-const DB_VERSION = 7;
+const DB_VERSION = 8;
 const USER_COLORS = ['bg-blue-600', 'bg-indigo-600', 'bg-emerald-600', 'bg-purple-600', 'bg-rose-600', 'bg-amber-600'];
 const PRESENCE_INTERVAL_MS = 30000;
 const BAN_MIN_HOURS = 1;
@@ -224,6 +224,7 @@ let currentUser = null, mqttClient = null, activeTab = 'feed', selectedDmUser = 
 let tempAvatarBase64 = null, isMqttConnected = false, isDBReady = false, lastPostTime = 0, selectedGroupId = null;
 let usersDb = {}, postsDb = [], dmsDb = [], commentsDb = [], groupsDb = [], groupChatsDb = {};
 let dmRequestsDb = [], bannedUsers = [], gamesDb = [], gamesViewMode = 'all'; // all | mine
+let scheduledDb = [], pendingScheduleAt = null, scheduleTimer = null, schedulerBusy = false;
 let codesDb = [], librarySort = 'score', libraryQuery = '', libraryActiveTag = 'all', librarySelectedTags = new Set();
 let notifications = [], notificationCount = 0, dmUnreadCounts = {}, dmLastMessageTime = {};
 let db = null, followersModalTarget = null, followingModalTarget = null;
@@ -250,14 +251,11 @@ let pendingDownloadFiles = null;
 let mediaRecorder = null, audioChunks = [], recordingTimer = null, recordingSeconds = 0;
 let modBanTarget = null, modDeletePostTarget = null;
 let currentGameUrl = null, currentGameName = null, isGameFullscreen = false;
-let isAiPanelOpen = false;
 let rtdbPostsUnsub = null;
 let rtdbGroupChatUnsubs = {};
 let animationsEnabled = true;
 let currentGroupTab = 'chat';
 
-let aiLimit = { max: 20, used: 0, resetTime: 0, storageKey: null, resetTimer: null };
-let aiResetInterval = null;
 
 // ============================================================
 // HELPERS
@@ -361,7 +359,7 @@ function openDatabase() {
     req.onsuccess = () => { db = req.result; isDBReady = true; resolve(db); };
     req.onupgradeneeded = (e) => {
       const d = e.target.result;
-      const stores = ['users', 'posts', 'comments', 'messages', 'groups', 'group_chats', 'dm_requests', 'banned_users', 'games', 'codes'];
+      const stores = ['users', 'posts', 'comments', 'messages', 'groups', 'group_chats', 'dm_requests', 'banned_users', 'games', 'codes', 'scheduled'];
       stores.forEach(name => {
         if (!d.objectStoreNames.contains(name)) {
           const keyPath = name === 'users' ? 'username' : 'id';
@@ -434,15 +432,16 @@ const saveBannedUsersToDB = () => saveToDBAll('banned_users', bannedUsers);
 
 async function loadAllFromDB() {
   try {
-    const [users, posts, comments, messages, groups, dmReqs, bans, games, codes] = await Promise.all([
+    const [users, posts, comments, messages, groups, dmReqs, bans, games, codes, scheduled] = await Promise.all([
       getAllFromDB('users'), getAllFromDB('posts'), getAllFromDB('comments'),
       getAllFromDB('messages'), getAllFromDB('groups'), getAllFromDB('dm_requests'),
       getAllFromDB('banned_users'), getAllFromDB('games').catch(() => []),
-      getAllFromDB('codes').catch(() => [])
+      getAllFromDB('codes').catch(() => []),
+      getAllFromDB('scheduled').catch(() => [])
     ]);
     const usersObj = {};
     users.forEach(u => usersObj[u.username] = u);
-    return { users: usersObj, posts, comments, messages, groups, dmReqs, bans, games, codes };
+    return { users: usersObj, posts, comments, messages, groups, dmReqs, bans, games, codes, scheduled };
   } catch (e) {
     console.error('Yükleme hatası:', e);
     return null;
@@ -717,81 +716,6 @@ function updateAnimationToggleUI() {
 }
 
 // ============================================================
-// AI LIMIT
-// ============================================================
-function initAiLimit() {
-  if (!currentUser) return;
-  let maxLimit = 20;
-  if (currentUser.hasTik) {
-    if (currentUser.tikRengi === 'purple') maxLimit = Infinity;
-    else maxLimit = 50;
-  }
-  const storageKey = `msz_ai_limit_${currentUser.username}`;
-  let data = JSON.parse(localStorage.getItem(storageKey) || '{"used":0, "resetTime":0}');
-  const now = Date.now();
-  if (now > data.resetTime) {
-    data.used = 0;
-    data.resetTime = now + 43200000;
-    localStorage.setItem(storageKey, JSON.stringify(data));
-  }
-  aiLimit = { max: maxLimit, used: data.used, resetTime: data.resetTime, storageKey, resetTimer: null };
-  updateAiLimitUI();
-  if (aiResetInterval) clearInterval(aiResetInterval);
-  aiResetInterval = setInterval(() => {
-    if (Date.now() > aiLimit.resetTime) {
-      aiLimit.used = 0;
-      aiLimit.resetTime = Date.now() + 43200000;
-      localStorage.setItem(aiLimit.storageKey, JSON.stringify({used: 0, resetTime: aiLimit.resetTime}));
-      updateAiLimitUI();
-    } else updateAiLimitTimer();
-  }, 1000);
-}
-function updateAiLimitUI() {
-  const bar = $('ai-limit-bar'), text = $('ai-limit-text'), timer = $('ai-limit-timer');
-  if (!bar || !text || !timer) return;
-  if (aiLimit.max === Infinity) {
-    bar.style.width = '100%'; bar.style.backgroundColor = '#8b5cf6';
-    text.innerText = 'Sınırsız Erişim (Mor Tik)'; timer.innerText = ''; return;
-  }
-  const remaining = Math.max(0, aiLimit.max - aiLimit.used);
-  const percent = (remaining / aiLimit.max) * 100;
-  bar.style.width = `${percent}%`;
-  bar.style.backgroundColor = percent > 50 ? '#10b981' : percent > 20 ? '#f59e0b' : '#ef4444';
-  text.innerText = `Kalan Limit: ${remaining} / ${aiLimit.max}`;
-  updateAiLimitTimer();
-}
-function updateAiLimitTimer() {
-  const timer = $('ai-limit-timer');
-  if (!timer || aiLimit.max === Infinity) return;
-  const diff = aiLimit.resetTime - Date.now();
-  if (diff <= 0) { timer.innerText = 'Sıfırlanıyor...'; return; }
-  const h = Math.floor(diff / 3600000);
-  const m = Math.floor((diff % 3600000) / 60000);
-  const s = Math.floor((diff % 60000) / 1000);
-  timer.innerText = `${h}s ${m}d ${s}sn sonra sıfırlanır`;
-}
-
-window.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'USER_MESSAGE_SENT') {
-    if (aiLimit.max === Infinity) return;
-    if (aiLimit.used >= aiLimit.max) { sendLimitExceededToIframe(); return; }
-    aiLimit.used++;
-    localStorage.setItem(aiLimit.storageKey, JSON.stringify({used: aiLimit.used, resetTime: aiLimit.resetTime}));
-    updateAiLimitUI();
-    if (aiLimit.used >= aiLimit.max) sendLimitExceededToIframe();
-  }
-});
-
-function sendLimitExceededToIframe() {
-  const iframe = $('ai-frame');
-  if (iframe && iframe.contentWindow) iframe.contentWindow.postMessage({ type: 'LIMIT_EXCEEDED', message: 'Limitiniz sıfırlanır sıfırlanmaz devam edeceğiz.' }, '*');
-}
-function sendAiLimitToFrame() {
-  const iframe = $('ai-frame');
-  if (iframe && iframe.contentWindow) iframe.contentWindow.postMessage({ type: 'SET_LIMIT', limit: aiLimit.max === Infinity ? -1 : aiLimit.max, used: aiLimit.used }, '*');
-}
-
-// ============================================================
 // DRAGGABLE
 // ============================================================
 function makeDraggable(el, handle) {
@@ -880,26 +804,6 @@ function closeHamburgerMenu() {
   if (!menu || !panel) return;
   panel.classList.add('-translate-x-full');
   setTimeout(() => menu.classList.add('hidden'), 300);
-}
-
-// ============================================================
-// AI PANEL
-// ============================================================
-function toggleAiPanel() {
-  const panel = $('ai-panel');
-  if (!panel) return;
-  if (isAiPanelOpen) {
-    panel.classList.add('hidden'); panel.classList.remove('flex'); isAiPanelOpen = false;
-  } else {
-    panel.classList.remove('hidden'); panel.classList.add('flex'); isAiPanelOpen = true;
-    initAiLimit();
-    setTimeout(sendAiLimitToFrame, 1000);
-  }
-}
-function closeAiPanel() {
-  const panel = $('ai-panel');
-  if (panel) { panel.classList.add('hidden'); panel.classList.remove('flex'); }
-  isAiPanelOpen = false;
 }
 
 // ============================================================
@@ -1608,7 +1512,8 @@ function logout() {
   sessionStorage.removeItem('sp_social_active_user');
   if (presenceInterval) { clearInterval(presenceInterval); presenceInterval = null; }
   if (banCheckInterval) { clearInterval(banCheckInterval); banCheckInterval = null; }
-  if (aiResetInterval) { clearInterval(aiResetInterval); aiResetInterval = null; }
+  if (scheduleTimer) { clearInterval(scheduleTimer); scheduleTimer = null; }
+  pendingScheduleAt = null;
   if (mqttClient) { try { mqttClient.end(true); } catch(e){} mqttClient = null; }
   unsubscribeFromRTDBPosts();
   Object.keys(rtdbGroupChatUnsubs).forEach(gid => unsubscribeFromGroupChat(gid));
@@ -1631,7 +1536,7 @@ async function launchMainApp() {
     const mainApp = $('main-app');
     if (authScreen) authScreen.classList.add('hidden');
     if (mainApp) mainApp.classList.remove('hidden');
-    console.log('🚀 MSZ MEDYA v3.5!', currentUser?.username);
+    console.log('🚀 MSZ MEDYA v3.6!', currentUser?.username);
     loadAnimationSettings();
     updateUserUI();
     updateModUI();
@@ -1654,12 +1559,10 @@ async function launchMainApp() {
     startBanCheckInterval();
     updateBanRestrictions();
 
-    const aiPanel = $('ai-panel'), aiHeader = $('ai-header');
-    if (aiPanel && aiHeader) makeDraggable(aiPanel, aiHeader);
-    const iframe = $('ai-frame');
-    if (iframe) iframe.onload = () => sendAiLimitToFrame();
+    renderScheduledList();
+    startScheduledChecker();
 
-    logSystem('Ana uygulama başlatıldı (v3.5)');
+    logSystem('Ana uygulama başlatıldı (v3.6)');
 
     // Eski hesaplarda ülke / doğum tarihi yoksa zorunlu tamamlat
     if (currentUser && (!currentUser.country || !currentUser.birthDate)) {
@@ -1777,7 +1680,6 @@ async function deleteAccount(e) {
     showToast('✅ Hesap silindi.', 'success');
     if (presenceInterval) clearInterval(presenceInterval);
     if (banCheckInterval) clearInterval(banCheckInterval);
-    if (aiResetInterval) clearInterval(aiResetInterval);
     if (mqttClient) { try { mqttClient.end(true); } catch(e){} mqttClient = null; }
     unsubscribeFromRTDBPosts();
     currentUser = null;
@@ -1926,7 +1828,7 @@ function openGroupDetail(groupId) {
   $('group-detail-member-count').innerText = members.length;
   const membersContainer = $('group-detail-members');
   if (members.length === 0) membersContainer.innerHTML = `<div class="text-xs text-slate-500 text-center py-4">Katılımcı yok.</div>`;
-  else membersContainer.innerHTML = members.map(u => { const user = ensureUserExists(u); if (!user) return ''; return `<div class="flex items-center gap-2 p-1.5 hover:bg-slate-800 rounded-lg transition cursor-pointer" onclick="openPublicProfileModal('${u}')"><div class="w-6 h-6 shrink-0">${renderAvatar(user, "w-6 h-6 text-[10px]")}</div><span class="text-xs text-slate-300 truncate">${escapeHTML(user.fullname)}${u === g.owner ? ' 👑' : ''}</span></div>`; }).join('');
+  else membersContainer.innerHTML = members.map(u => { const user = ensureUserExists(u); if (!user) return ''; return `<div class="flex items-center gap-2 p-1.5 hover:bg-slate-800 rounded-lg transition cursor-pointer" onclick="openPublicProfileModal('${u}')"><div class="w-6 h-6 shrink-0">${renderAvatar(user, "w-6 h-6 text-[10px]")}</div><span class="text-xs text-slate-300 truncate">${escapeHtml(user.fullname)}${u === g.owner ? ' 👑' : ''}</span></div>`; }).join('');
 
   // Sohbet sekmesini varsayılan yap
   switchGroupTab('chat');
@@ -2418,6 +2320,55 @@ function updateUserUI() {
 // ============================================================
 // POSTS
 // ============================================================
+// ============================================================
+// GÖNDERİ (anlık + planlı)
+// ============================================================
+const saveScheduledToDB = () => { try { return saveToDBAll('scheduled', scheduledDb); } catch (e) { return Promise.resolve(); } };
+function pad2(n) { return String(n).padStart(2, '0'); }
+function toLocalInputValue(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+function formatScheduleLabel(ms) {
+  return new Date(ms).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+function makeAuthorObj() {
+  return {
+    username: currentUser.username, fullname: currentUser.fullname,
+    color: currentUser.color || 'bg-blue-600', avatarUrl: currentUser.avatarUrl || null,
+    hasTik: currentUser.hasTik || false, tikRengi: currentUser.tikRengi || null
+  };
+}
+function makePostObject(text, media, codeFiles) {
+  return {
+    id: 'post_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
+    text, imageUrl: '',
+    media: media ? { type: media.type, data: media.data, name: media.name } : null,
+    codeFiles: codeFiles && codeFiles.length ? codeFiles.map(f => ({ name: f.name, content: f.content })) : null,
+    createdAt: new Date().toISOString(),
+    likes: [], comments: [],
+    author: makeAuthorObj()
+  };
+}
+function clearComposer() {
+  const input = $('post-input');
+  if (input) { input.value = ''; input.style.height = 'auto'; }
+  pendingPostMedia = null; renderPostMediaPreview();
+  pendingCodeFiles = []; renderPostCodePreview();
+  const cc = $('char-counter'); if (cc) cc.innerText = '0 / 280';
+}
+async function publishPostObject(newPost) {
+  postsDb.unshift(newPost);
+  if (postsDb.length > MAX_POSTS) postsDb = postsDb.slice(0, MAX_POSTS);
+  renderFeed();
+  await savePostsToDB();
+  await savePostToFirebase(newPost);
+  await incrementPostCount(currentUser.username, 1);
+  if (mqttClient?.connected) mqttClient.publish(TOPICS.POSTS, JSON.stringify({ type: 'NEW_POST', post: newPost }));
+  updateUserUI();
+  publishPresence();
+}
+
 async function submitPost() {
   if (isBanned()) { showToast('🚫 Banlıyken gönderi paylaşamazsın!', 'error'); return; }
   const input = $('post-input');
@@ -2426,49 +2377,133 @@ async function submitPost() {
   if (!text && !pendingPostMedia && pendingCodeFiles.length === 0) { showToast('Bir şeyler yaz, medya veya kod ekle.', 'warning'); return; }
   if (text && containsForbidden(text)) { showToast('Yasaklı içerik!', 'error'); return; }
   text = text ? censorText(text) : '';
+
+  // ---- PLANLI ----
+  if (pendingScheduleAt) {
+    const when = pendingScheduleAt;
+    if (when < Date.now() + 30000) { showToast('Planlanan saat geçmiş. Saati yeniden seç veya sıfırla.', 'warning'); setSchedule(null); return; }
+    const post = makePostObject(text, pendingPostMedia, pendingCodeFiles);
+    scheduledDb.push({ id: post.id, owner: currentUser.username, publishAt: when, post });
+    try { await saveScheduledToDB(); } catch (e) { console.error('scheduled save', e); }
+    clearComposer();
+    setSchedule(null);
+    renderScheduledList();
+    showToast(`⏰ Gönderi ${formatScheduleLabel(when)} için planlandı.`, 'success');
+    return;
+  }
+
+  // ---- ANLIK ----
   const now = Date.now();
   if (now - lastPostTime < POST_COOLDOWN_MS) { showToast(`Lütfen ${Math.ceil((POST_COOLDOWN_MS - (now - lastPostTime)) / 1000)} sn bekleyin.`, 'warning'); return; }
   lastPostTime = now;
 
-  const newPost = {
-    id: 'post_' + Date.now() + '_' + Math.random().toString(36).substring(2,7),
-    text, imageUrl: '',
-    media: pendingPostMedia ? { type: pendingPostMedia.type, data: pendingPostMedia.data, name: pendingPostMedia.name } : null,
-    codeFiles: pendingCodeFiles.length ? pendingCodeFiles.map(f => ({ name: f.name, content: f.content })) : null,
-    createdAt: new Date().toISOString(),
-    likes: [], comments: [],
-    author: {
-      username: currentUser.username, fullname: currentUser.fullname,
-      color: currentUser.color || 'bg-blue-600', avatarUrl: currentUser.avatarUrl || null,
-      hasTik: currentUser.hasTik || false, tikRengi: currentUser.tikRengi || null
-    }
-  };
-
+  const newPost = makePostObject(text, pendingPostMedia, pendingCodeFiles);
   try {
-    postsDb.unshift(newPost);
-    if (postsDb.length > MAX_POSTS) postsDb = postsDb.slice(0, MAX_POSTS);
-
-    // UI hemen güncelle
-    input.value = ''; input.style.height = 'auto';
-    pendingPostMedia = null; renderPostMediaPreview();
-    pendingCodeFiles = []; renderPostCodePreview();
-    const cc = $('char-counter'); if (cc) cc.innerText = '0 / 280';
-    renderFeed();
+    clearComposer();
     showToast('✅ Gönderi yayınlandı!', 'success');
-
-    // Sonra kaydet
-    await savePostsToDB();
-    await savePostToFirebase(newPost);
-    await incrementPostCount(currentUser.username, 1);
-    if (mqttClient?.connected) mqttClient.publish(TOPICS.POSTS, JSON.stringify({ type: 'NEW_POST', post: newPost }));
-    updateUserUI();
-    publishPresence();
+    await publishPostObject(newPost);
   } catch (e) {
     console.error('submitPost hata:', e);
     showToast('Kaydedilirken hata oluştu ama ekranda görünüyor.', 'warning');
     renderFeed();
   }
 }
+
+// ---- Planlama arayüzü ----
+function openScheduleModal() {
+  if (isBanned()) { showToast('🚫 Banlıyken gönderi planlayamazsın!', 'warning'); return; }
+  const inp = $('schedule-datetime');
+  if (inp) {
+    inp.min = toLocalInputValue(Date.now() + 60000);
+    inp.max = toLocalInputValue(Date.now() + 30 * 86400000);
+    inp.value = toLocalInputValue(pendingScheduleAt || (Date.now() + 3600000));
+  }
+  const m = $('schedule-modal');
+  if (m) { m.classList.remove('hidden'); m.style.display = 'flex'; }
+}
+function closeScheduleModal() {
+  const m = $('schedule-modal');
+  if (m) { m.classList.add('hidden'); m.style.display = 'none'; }
+}
+function setSchedule(ms) {
+  pendingScheduleAt = ms || null;
+  const chip = $('schedule-chip'), btn = $('schedule-btn'), sub = $('submit-post-btn');
+  if (chip) {
+    if (pendingScheduleAt) { chip.innerText = formatScheduleLabel(pendingScheduleAt); chip.classList.remove('hidden'); }
+    else { chip.innerText = ''; chip.classList.add('hidden'); }
+  }
+  if (btn) {
+    btn.classList.toggle('bg-amber-500/20', !!pendingScheduleAt);
+    btn.classList.toggle('text-amber-400', !!pendingScheduleAt);
+    btn.classList.toggle('bg-slate-800', !pendingScheduleAt);
+    btn.classList.toggle('text-slate-400', !pendingScheduleAt);
+  }
+  if (sub) sub.innerText = pendingScheduleAt ? 'Planla' : 'Paylaş';
+}
+function applySchedule() {
+  const val = $('schedule-datetime')?.value;
+  const ms = val ? new Date(val).getTime() : NaN;
+  if (!val || isNaN(ms)) { showToast('Geçerli bir tarih/saat seç.', 'error'); return; }
+  if (ms < Date.now() + 60000) { showToast('Saat en az 1 dakika sonrası olmalı.', 'warning'); return; }
+  if (ms > Date.now() + 30 * 86400000 + 60000) { showToast('En fazla 30 gün sonrasına planlanabilir.', 'warning'); return; }
+  setSchedule(ms);
+  closeScheduleModal();
+  showToast(`⏰ Paylaş'a basınca ${formatScheduleLabel(ms)} tarihinde yayınlanacak.`, 'info');
+}
+function resetSchedule() {
+  setSchedule(null);
+  closeScheduleModal();
+  showToast('Plan sıfırlandı — gönderi anında paylaşılacak.', 'info');
+}
+function renderScheduledList() {
+  const box = $('scheduled-posts-list');
+  if (!box || !currentUser) return;
+  const mine = scheduledDb.filter(x => x.owner === currentUser.username).sort((a, b) => a.publishAt - b.publishAt);
+  if (!mine.length) { box.classList.add('hidden'); box.style.display = 'none'; box.innerHTML = ''; return; }
+  box.classList.remove('hidden'); box.style.display = 'block';
+  box.innerHTML = `<div class="text-[10px] font-bold text-amber-400 mb-1"><i class="fa-regular fa-clock mr-1"></i>Planlanan gönderiler (${mine.length})</div>` + mine.map(x => {
+    const preview = escapeHtml((x.post.text || (x.post.media ? '📎 Medya' : x.post.codeFiles ? '💻 Kod paketi' : '')).substring(0, 40));
+    return `<div class="flex items-center gap-2 p-1.5 rounded-lg bg-amber-500/5 border border-amber-500/20 mb-1"><div class="min-w-0 flex-1"><div class="text-[11px] text-slate-200 truncate">${preview}</div><div class="text-[9px] text-amber-400/80 font-mono">${formatScheduleLabel(x.publishAt)}</div></div><button type="button" onclick="publishScheduledNow('${x.id}')" class="px-2 py-1 bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold rounded-lg">Şimdi</button><button type="button" onclick="cancelScheduledPost('${x.id}')" class="px-2 py-1 bg-red-600/80 hover:bg-red-500 text-white text-[10px] font-semibold rounded-lg">İptal</button></div>`;
+  }).join('');
+}
+async function cancelScheduledPost(id) {
+  scheduledDb = scheduledDb.filter(x => x.id !== id);
+  await saveScheduledToDB();
+  renderScheduledList();
+  showToast('Planlı gönderi iptal edildi.', 'info');
+}
+async function publishScheduledItem(item) {
+  scheduledDb = scheduledDb.filter(x => x.id !== item.id);
+  await saveScheduledToDB();
+  const post = item.post;
+  post.createdAt = new Date().toISOString();
+  post.author = makeAuthorObj();
+  await publishPostObject(post);
+  renderScheduledList();
+  showToast('⏰ Planlı gönderin yayınlandı!', 'success');
+}
+async function publishScheduledNow(id) {
+  if (isBanned()) { showToast('🚫 Banlıyken gönderi paylaşamazsın!', 'error'); return; }
+  const item = scheduledDb.find(x => x.id === id);
+  if (item) await publishScheduledItem(item);
+}
+async function checkScheduledPosts() {
+  if (schedulerBusy || !currentUser) return;
+  schedulerBusy = true;
+  try {
+    if (isBanned()) return;
+    const due = scheduledDb.filter(x => x.owner === currentUser.username && x.publishAt <= Date.now());
+    for (const item of due) {
+      try { await publishScheduledItem(item); } catch (e) { console.error('scheduled publish', e); }
+    }
+  } finally { schedulerBusy = false; }
+}
+function startScheduledChecker() {
+  if (scheduleTimer) clearInterval(scheduleTimer);
+  checkScheduledPosts();
+  scheduleTimer = setInterval(checkScheduledPosts, 15000);
+}
+
 function toggleComments(postId) {
   const container = $('comments-container-' + postId);
   if (container) {
@@ -2627,7 +2662,10 @@ const TRUSTED_SCRIPT_HOSTS = [
   'cdnjs.cloudflare.com','cdn.jsdelivr.net','unpkg.com','ajax.googleapis.com','code.jquery.com',
   'threejs.org','cdn.skypack.dev','esm.sh','esm.run','cdn.babylonjs.com','pixijs.download',
   'cdn.jsdelivr.net','d3js.org','cdn.plot.ly','cdn.tailwindcss.com','fonts.googleapis.com',
-  'fonts.gstatic.com','burak-code.github.io'
+  'fonts.gstatic.com','burak-code.github.io',
+  'cdn.skypack.dev','ga.jspm.io','jspm.dev','cdn.phaserjs.com','phaser.io','cdn.jsdelivr.net','p5js.org','code.createjs.com',
+  'cdn.babylonjs.com','playcanvas.com','code.playcanvas.com','cdn.rawgit.com','rawcdn.githack.com','raw.githack.com',
+  'stackpath.bootstrapcdn.com','maxcdn.bootstrapcdn.com','cdn.statically.io','www.gstatic.com','kaboomjs.com','cdn.kaboomjs.com'
 ];
 function isTrustedScriptHost(url) {
   try {
@@ -2656,26 +2694,27 @@ function findUntrustedExternalUrls(rawText) {
 }
 
 function scanGameFiles(files) {
-  const joined = files.map(f => f.content || '').join('\n').toLowerCase();
-  const risks = [
-    { re: /document\.cookie/g, msg: 'cookie erişimi' },
-    { re: /localstorage\.(clear|remove)/g, msg: 'storage silme' },
-    { re: /eval\s*\(/g, msg: 'eval kullanımı' },
-    { re: /new\s+function\s*\(/g, msg: 'dinamik function' },
-    { re: /xmlhttprequest/g, msg: 'XHR' },
-    { re: /window\.location\s*=/g, msg: 'yönlendirme' },
-    { re: /document\.write\s*\(/g, msg: 'document.write' },
-    { re: /innerhtml\s*=\s*.*<script/gi, msg: 'script enjeksiyonu' }
-  ];
-  const found = [];
-  for (const r of risks) {
-    if (r.re.test(joined)) found.push(r.msg);
-  }
   const rawJoined = files.map(f => f.content || '').join('\n');
-  findUntrustedExternalUrls(rawJoined).forEach(u => found.push('güvenilmeyen dış kaynak: ' + u.slice(0, 60)));
-  // reset lastIndex
-  risks.forEach(r => { if (r.re.global) r.re.lastIndex = 0; });
-  return found;
+  const joined = rawJoined.toLowerCase();
+  const block = [], warn = [];
+  // Kesin red: çerez hırsızlığı / üst pencereyi yönlendirme
+  const hard = [
+    { re: /document\.cookie/, msg: 'cookie erişimi' },
+    { re: /(?:window\.)?(?:top|parent)\.location\s*(?:=|\.href\s*=)/, msg: 'üst pencereyi yönlendirme' }
+  ];
+  // Uyarı: Three.js vb. kütüphaneler bunları meşru olarak kullanabilir
+  const soft = [
+    { re: /\beval\s*\(/, msg: 'eval kullanımı' },
+    { re: /new\s+function\s*\(/, msg: 'dinamik function' },
+    { re: /xmlhttprequest/, msg: 'XHR isteği' },
+    { re: /document\.write\s*\(/, msg: 'document.write' },
+    { re: /window\.location\s*=[^=]/, msg: 'yönlendirme' },
+    { re: /localstorage\.(clear|removeitem)/, msg: 'storage silme' }
+  ];
+  hard.forEach(r => { if (r.re.test(joined)) block.push(r.msg); });
+  soft.forEach(r => { if (r.re.test(joined)) warn.push(r.msg); });
+  findUntrustedExternalUrls(rawJoined).forEach(u => warn.push('bilinmeyen dış kaynak: ' + u.slice(0, 70)));
+  return { block, warn };
 }
 
 function buildGameSrcdoc(game) {
@@ -2867,10 +2906,14 @@ async function submitUserGame(e) {
   const totalSize = files.reduce((s, f) => s + (f.content?.length || 0), 0);
   if (totalSize > 1.5 * 1024 * 1024) { showToast('Dosyalar çok büyük (max ~1.5MB)', 'error'); return; }
 
-  const risks = scanGameFiles(files);
-  if (risks.length) {
-    showToast('Oyun reddedildi: ' + risks.join(', '), 'error');
+  const scan = scanGameFiles(files);
+  if (scan.block.length) {
+    showToast('Oyun reddedildi: ' + scan.block.join(', '), 'error');
     return;
+  }
+  if (scan.warn.length) {
+    const ok = confirm('Oyunda şu noktalar bulundu:\n\n• ' + scan.warn.join('\n• ') + '\n\nOyun korumalı (sandbox) bir çerçevede çalışır. Yine de yayınlansın mı?');
+    if (!ok) return;
   }
 
   const game = {
@@ -4004,11 +4047,8 @@ document.addEventListener('input', function(e) {
 // ============================================================
 
 // ============================================================
-// v3.5 — MSZ AI + BOOT + CANVAS + CODE POSTS
+// v3.6 — MSZ AI + BOOT + CANVAS + CODE POSTS
 // ============================================================
-function openMszAiInNewTab() {
-  window.open('https://burak-code.github.io/msz_ai/', '_blank', 'noopener,noreferrer');
-}
 
 // ---- BOOT SCREEN ----
 function hideBootScreen() {
@@ -4097,16 +4137,14 @@ function cancelCodeDownload() {
 }
 function confirmCodeDownload() {
   if (!pendingDownloadFiles) { cancelCodeDownload(); return; }
-  pendingDownloadFiles.forEach(f => {
-    const blob = new Blob([f.content], { type: 'text/plain;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = f.name || 'file.txt';
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
-  });
-  showToast('Dosyalar indirildi.', 'success');
+  if (pendingDownloadFiles.length > 1) {
+    downloadBlob(buildZip(pendingDownloadFiles.map(f => ({ name: f.name || 'file.txt', content: f.content }))), 'msz-kod-paketi.zip');
+    showToast('📦 Dosyalar ZIP olarak indirildi.', 'success');
+  } else {
+    const f = pendingDownloadFiles[0];
+    downloadBlob(new Blob([f.content], { type: 'text/plain;charset=utf-8' }), f.name || 'file.txt');
+    showToast('Dosya indirildi.', 'success');
+  }
   cancelCodeDownload();
 }
 function runCodeInCanvas(postId) {
@@ -4224,14 +4262,87 @@ function runCanvas() {
   const prev = $('canvas-preview');
   if (prev) prev.srcdoc = out;
 }
+// ---- ZIP (bağımsız, kütüphanesiz) ----
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(bytes) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+function buildZip(files) {
+  const enc = new TextEncoder();
+  const now = new Date();
+  const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+  const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  const parts = [], central = [];
+  let offset = 0;
+  files.forEach(f => {
+    const name = enc.encode(f.name);
+    const data = enc.encode(f.content || '');
+    const crc = crc32(data);
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+    lh.setUint16(8, 0, true); lh.setUint16(10, dosTime, true); lh.setUint16(12, dosDate, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true);
+    lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+    parts.push(new Uint8Array(lh.buffer), name, data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+    ch.setUint16(10, 0, true); ch.setUint16(12, dosTime, true); ch.setUint16(14, dosDate, true);
+    ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true);
+    ch.setUint16(28, name.length, true); ch.setUint16(30, 0, true); ch.setUint16(32, 0, true);
+    ch.setUint16(34, 0, true); ch.setUint16(36, 0, true); ch.setUint32(38, 0, true); ch.setUint32(42, offset, true);
+    central.push(new Uint8Array(ch.buffer), name);
+    offset += 30 + name.length + data.length;
+  });
+  let centralSize = 0;
+  central.forEach(c => { centralSize += c.length; });
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(4, 0, true); end.setUint16(6, 0, true);
+  end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, centralSize, true); end.setUint32(16, offset, true); end.setUint16(20, 0, true);
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: 'application/zip' });
+}
+function downloadBlob(blob, filename) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 800);
+}
+function canvasDownloadZip() {
+  const editor = $('canvas-editor');
+  if (editor && canvasFiles[canvasActiveFile]) canvasFiles[canvasActiveFile].content = editor.value;
+  const files = canvasFiles.filter(f => (f.name || '').trim());
+  if (!files.length) { showToast('İndirilecek dosya yok.', 'warning'); return; }
+  const d = new Date();
+  downloadBlob(buildZip(files), `msz-canvas-${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}.zip`);
+  showToast(`📦 ${files.length} dosya ZIP olarak indirildi.`, 'success');
+}
 function canvasOpenPreviewFullscreen() {
   const prev = $('canvas-preview');
   if (!prev) return;
-  const w = window.open('', '_blank');
-  if (w) {
-    w.document.write(prev.srcdoc || '<p>Önizleme boş. Önce Çalıştır.</p>');
-    w.document.close();
-  }
+  const old = $('canvas-fullscreen'); if (old) old.remove();
+  const wrap = document.createElement('div');
+  wrap.id = 'canvas-fullscreen';
+  wrap.className = 'fixed inset-0 z-[110] bg-slate-950 flex flex-col';
+  wrap.innerHTML = `<div class="flex items-center justify-between p-2 border-b border-slate-800 shrink-0"><span class="text-xs font-semibold text-slate-300"><i class="fa-solid fa-expand mr-1"></i>Önizleme</span><button type="button" id="canvas-fs-close" class="w-8 h-8 rounded-lg bg-red-600 hover:bg-red-500 text-white flex items-center justify-center"><i class="fa-solid fa-xmark text-xs"></i></button></div>`;
+  const f = document.createElement('iframe');
+  f.setAttribute('sandbox', 'allow-scripts allow-modals allow-forms');
+  f.className = 'flex-1 w-full bg-white border-0';
+  f.srcdoc = prev.srcdoc || '<p style="font-family:sans-serif;padding:1rem">Önizleme boş. Önce Çalıştır.</p>';
+  wrap.appendChild(f);
+  document.body.appendChild(wrap);
+  wrap.querySelector('#canvas-fs-close').onclick = () => wrap.remove();
 }
 
 
@@ -4241,7 +4352,7 @@ Object.assign(window, {
   openChangePasswordModal, closeChangePasswordModal, changePassword,
   openDeleteAccountModal, closeDeleteAccountModal, deleteAccount,
   switchTab, handleBannedClick, toggleHamburgerMenu, closeHamburgerMenu,
-  toggleAiPanel, closeAiPanel, toggleSettingsDropdown, toggleAnimations,
+  toggleSettingsDropdown, toggleAnimations,
   closeModal, closeNotificationModal, clearAllNotifications, closeBanWarningModal,
   openFollowersModal, closeFollowersModal, openFollowingModal, closeFollowingModal,
   openFollowersModalFromPublic, openFollowingModalFromPublic,
@@ -4266,9 +4377,9 @@ Object.assign(window, {
   openAddGameModal, closeAddGameModal, submitUserGame, openMyGamesView, showAllGames,
   voteGame, deleteUserGame, playUserGame,
   openSafeLink, openNotificationModal,
-  openMszAiInNewTab,
   handlePostCodeSelect, clearPendingCodeFiles, removePendingCodeFile,
   requestCodeDownload, cancelCodeDownload, confirmCodeDownload, runCodeInCanvas,
+  openScheduleModal, closeScheduleModal, applySchedule, resetSchedule, cancelScheduledPost, publishScheduledNow, canvasDownloadZip,
   renderCanvasUI, canvasSelectFile, canvasAddFile, canvasRemoveFile, canvasClearAll, runCanvas, canvasOpenPreviewFullscreen,
   renderLibrary, setLibrarySort, setLibraryTag, filterLibrarySearch, copyLibraryCode, voteLibraryCode, deleteLibraryCode,
   openLibraryAddModal, closeLibraryAddModal, filterLibraryTagPicker, toggleLibraryTag, submitLibraryCode, validateLibraryForm
@@ -4293,6 +4404,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       bannedUsers = data.bans || [];
       gamesDb = data.games || [];
       codesDb = data.codes || [];
+      scheduledDb = data.scheduled || [];
       Object.values(usersDb).forEach(u => { if (typeof u.postCount !== 'number') u.postCount = postsDb.filter(p => p.author?.username === u.username).length; });
       await saveUsersToDB();
     }
