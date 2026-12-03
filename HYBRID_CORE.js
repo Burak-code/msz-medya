@@ -1,405 +1,376 @@
 // ============================================================
-// MSZ MEDYA - HİBRİT CORE (MQTT + Firebase)
-// Bu dosyayı mevcut script.js'in başına ekleyebilir veya
-// ilgili fonksiyonları değiştirebilirsin.
+// MSZ MEDYA v3.7 — HYBRID CORE (Firebase + MQTT)
+// Firebase (Auth + Realtime DB) ve MQTT ile ilgili HER ŞEY burada.
+// script.js sadece buradaki fonksiyonları import edip kullanır.
+//
+//  • Firebase  = kalıcı veri (kaynak of truth)
+//  • MQTT      = anlık bildirim / canlı yayın
+//  • uids/{uid} = Firebase hesabı → kullanıcı adı eşlemesi
+//    (çık-gir yapınca aynı hesabın ikinci kez açılmasını engeller)
 // ============================================================
-
-// Firebase import'ları zaten var, sadece şunları ekle:
-// import { ..., push, child, query, orderByChild, limitToLast, onChildAdded } from ".../firebase-database.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-app.js";
+import {
+  getAuth, GoogleAuthProvider, signInWithPopup,
+  createUserWithEmailAndPassword, signInWithEmailAndPassword,
+  sendPasswordResetEmail, updatePassword, setPersistence,
+  browserLocalPersistence, browserSessionPersistence, onAuthStateChanged,
+  EmailAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup,
+  deleteUser, signOut
+} from "https://www.gstatic.com/firebasejs/13.0.0/firebase-auth.js";
+import {
+  getDatabase, ref, set, get, onValue, remove
+} from "https://www.gstatic.com/firebasejs/13.0.0/firebase-database.js";
 
 // ============================================================
-// FIREBASE YARDIMCI FONKSİYONLAR
+// KONFİG
 // ============================================================
+const firebaseConfig = {
+  apiKey: "AIzaSyBbiDswqgpi-8T6T_CBuTom7PtVeyLnoDU",
+  authDomain: "msz-medya-a68ca.firebaseapp.com",
+  projectId: "msz-medya-a68ca",
+  storageBucket: "msz-medya-a68ca.firebasestorage.app",
+  messagingSenderId: "452284826650",
+  appId: "1:452284826650:web:0bd0fbf29c7b67b35efda3",
+  databaseURL: "https://msz-medya-a68ca-default-rtdb.europe-west1.firebasedatabase.app"
+};
 
-/** Chat ID oluştur (her iki kullanıcı için aynı olur) */
-function getChatId(user1, user2) {
-  return [user1, user2].sort().join('_');
+const firebaseApp = initializeApp(firebaseConfig);
+const auth = getAuth(firebaseApp);
+const rtdb = getDatabase(firebaseApp);
+const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
+export const TOPIC_PREFIX = 'social_pulse_net_v3/';
+export const TOPICS = {
+  POSTS: TOPIC_PREFIX + 'posts',
+  LIKES: TOPIC_PREFIX + 'likes',
+  USERS: TOPIC_PREFIX + 'users',
+  FOLLOWS: TOPIC_PREFIX + 'follows',
+  DM: TOPIC_PREFIX + 'dm/',
+  DM_REQUESTS: TOPIC_PREFIX + 'dm_requests',
+  COMMENTS: TOPIC_PREFIX + 'comments',
+  GROUPS: TOPIC_PREFIX + 'groups',
+  GROUP_CHAT: TOPIC_PREFIX + 'group_chat/',
+  MOD: TOPIC_PREFIX + 'mod'
+};
+
+const LOCAL_EMAIL_DOMAIN = 'mszmedya.local';
+
+// ============================================================
+// KÜÇÜK YARDIMCILAR
+// ============================================================
+/** undefined değerleri temizle (Firebase undefined kabul etmez) */
+function clean(obj) { return JSON.parse(JSON.stringify(obj)); }
+function listFrom(snap) { return snap.exists() ? Object.values(snap.val()).filter(Boolean) : []; }
+
+/** Kullanıcı adını Firebase-güvenli hale getir: a-z 0-9 _ */
+export function sanitizeUsername(s) {
+  return String(s || '').toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 30);
+}
+export function isValidUsername(s) { return /^[a-z0-9_]{2,30}$/.test(String(s || '')); }
+
+async function put(path, value, label) {
+  try { await set(ref(rtdb, path), clean(value)); return true; }
+  catch (e) { console.error('[core] ' + (label || path) + ' kaydedilemedi:', e); return false; }
+}
+async function del(path) {
+  try { await remove(ref(rtdb, path)); return true; }
+  catch (e) { return false; }
 }
 
-/** Kullanıcıyı Firebase'e kaydet / güncelle */
-async function saveUserToFirebase(user) {
-  if (!user?.username) return;
-  try {
-    await set(ref(rtdb, 'users/' + user.username), {
-      username: user.username,
-      fullname: user.fullname || user.username,
-      bio: user.bio || '',
-      color: user.color || 'bg-cyan-600',
-      avatarUrl: user.avatarUrl || null,
-      followers: user.followers || [],
-      following: user.following || [],
-      neonColor: user.neonColor || null,
-      hasTik: !!user.hasTik,
-      tikRengi: user.tikRengi || null,
-      postCount: typeof user.postCount === 'number' ? user.postCount : 0,
-      country: user.country || null,
-      birthDate: user.birthDate || null,
-      firebaseUid: user.firebaseUid || null,
-      joinedAt: user.joinedAt || new Date().toISOString(),
-      lastSeen: new Date().toISOString()
-    });
-  } catch (e) {
-    console.error('Firebase user kaydetme hatası:', e);
+// ============================================================
+// FIREBASE AUTH
+// ============================================================
+export function emailForUsername(username) { return username + '@' + LOCAL_EMAIL_DOMAIN; }
+export function fbCurrentUser() { return auth.currentUser; }
+export function fbOnAuthChange(cb) { return onAuthStateChanged(auth, cb); }
+
+export async function fbRegister(username, password) {
+  const cred = await createUserWithEmailAndPassword(auth, emailForUsername(username), password);
+  return cred.user;
+}
+export async function fbLogin(username, password, remember) {
+  await setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence);
+  const cred = await signInWithEmailAndPassword(auth, emailForUsername(username), password);
+  return cred.user;
+}
+export async function fbGoogleLogin() {
+  await setPersistence(auth, browserLocalPersistence);
+  const result = await signInWithPopup(auth, googleProvider);
+  return result.user;
+}
+export async function fbSignOut() {
+  try { await signOut(auth); } catch (e) {}
+}
+export async function fbSendPasswordReset(email) {
+  await sendPasswordResetEmail(auth, email);
+}
+function hasPasswordProvider(u) { return (u.providerData || []).some(p => p.providerId === 'password'); }
+
+async function fbReauth(password) {
+  const u = auth.currentUser;
+  if (!u) throw Object.assign(new Error('Oturum yok'), { code: 'app/no-session' });
+  if (hasPasswordProvider(u)) {
+    await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email, password));
+  } else {
+    await reauthenticateWithPopup(u, googleProvider);
   }
 }
+export async function fbChangePassword(currentPassword, newPassword) {
+  const u = auth.currentUser;
+  if (!u) throw Object.assign(new Error('Oturum yok'), { code: 'app/no-session' });
+  if (!hasPasswordProvider(u)) throw Object.assign(new Error('Google hesabında şifre yok'), { code: 'app/no-password' });
+  await fbReauth(currentPassword);
+  await updatePassword(u, newPassword);
+}
+/** Hesap silme 2 adım: önce yeniden doğrula, (veriler silinsin), sonra Auth hesabını sil */
+export async function fbReauthenticate(password) { await fbReauth(password); }
+export async function fbDeleteCurrentUser() {
+  const u = auth.currentUser;
+  if (!u) throw Object.assign(new Error('Oturum yok'), { code: 'app/no-session' });
+  await del('uids/' + u.uid);
+  await deleteUser(u);
+}
 
-/** Tek kullanıcıyı Firebase'den çek */
-async function loadUserFromFirebase(username) {
+/**
+ * Firebase hesabı → kullanıcı adı. HER giriş yolu (şifre / Google / oturum geri yükleme)
+ * aynı fonksiyonu kullanır, böylece aynı hesap için ikinci bir kullanıcı oluşmaz.
+ */
+export async function resolveUsername(fbUser) {
+  const uid = fbUser.uid;
+  try {
+    const s = await get(ref(rtdb, 'uids/' + uid));
+    if (s.exists() && isValidUsername(s.val())) return s.val();
+  } catch (e) {}
+
+  const email = (fbUser.email || '').toLowerCase();
+  let name;
+  if (email.endsWith('@' + LOCAL_EMAIL_DOMAIN)) {
+    name = email.split('@')[0];
+  } else {
+    name = sanitizeUsername(email.split('@')[0]);
+    if (name.length < 2) name = 'user_' + uid.slice(0, 6).toLowerCase();
+    try {
+      const s = await get(ref(rtdb, 'users/' + name));
+      if (s.exists()) {
+        const other = s.val();
+        // Aynı isim başka bir hesaba aitse çakışmayı önle
+        if (other && other.firebaseUid && other.firebaseUid !== uid) {
+          name = (name.slice(0, 24) + '_' + uid.slice(0, 4)).toLowerCase();
+        }
+      }
+    } catch (e) {}
+  }
+  try { await set(ref(rtdb, 'uids/' + uid), name); } catch (e) {}
+  return name;
+}
+
+// ============================================================
+// FIREBASE VERİ: KULLANICI
+// ============================================================
+export async function saveUserToFirebase(user) {
+  if (!user?.username) return false;
+  return put('users/' + user.username, {
+    username: user.username,
+    fullname: user.fullname || user.username,
+    bio: user.bio || '',
+    color: user.color || 'bg-blue-600',
+    avatarUrl: user.avatarUrl || null,
+    followers: user.followers || [],
+    following: user.following || [],
+    neonColor: user.neonColor || null,
+    hasTik: !!user.hasTik,
+    tikRengi: user.tikRengi || null,
+    postCount: typeof user.postCount === 'number' ? user.postCount : 0,
+    country: user.country || null,
+    birthDate: user.birthDate || null,
+    firebaseUid: user.firebaseUid || null,
+    joinedAt: user.joinedAt || new Date().toISOString(),
+    lastSeen: new Date().toISOString()
+  }, 'user');
+}
+export async function loadUserFromFirebase(username) {
   try {
     const snap = await get(ref(rtdb, 'users/' + username));
     return snap.exists() ? snap.val() : null;
-  } catch (e) {
-    console.error('Firebase user yükleme hatası:', e);
-    return null;
-  }
+  } catch (e) { return null; }
+}
+export async function removeUserFromFirebase(username) {
+  try { return await del('users/' + username); } catch (e) { return false; }
 }
 
-/** Tüm kullanıcıları Firebase'den çek */
-async function loadAllUsersFromFirebase() {
-  try {
-    const snap = await get(ref(rtdb, 'users'));
-    if (!snap.exists()) return {};
-    return snap.val();
-  } catch (e) {
-    console.error('Firebase users yükleme hatası:', e);
-    return {};
-  }
-}
+// ============================================================
+// FIREBASE VERİ: POST / YORUM
+// ============================================================
+export const savePostToFirebase = (post) => put('posts/' + post.id, post, 'post');
+export const deletePostFromFirebase = (postId) => del('posts/' + postId);
+export const saveCommentToFirebase = (c) => put(`comments/${c.postId}/${c.id}`, c, 'yorum');
+export const removeCommentFromFirebase = (postId, commentId) => del(`comments/${postId}/${commentId}`);
 
-/** Post'u Firebase'e kaydet */
-async function savePostToFirebase(post) {
-  try {
-    await set(ref(rtdb, 'posts/' + post.id), post);
-  } catch (e) {
-    console.error('Firebase post kaydetme hatası:', e);
-  }
-}
+// ============================================================
+// FIREBASE VERİ: DM / İSTEK
+// ============================================================
+function getChatId(a, b) { return [a, b].sort().join('_'); }
+export const saveDmToFirebase = (msg) => put(`dms/${getChatId(msg.sender, msg.recipient)}/${msg.id}`, msg, 'dm');
+export const removeDmFromFirebase = (msg) => del(`dms/${getChatId(msg.sender, msg.recipient)}/${msg.id}`);
+export const saveDmRequestToFirebase = (req) => put('dm_requests/' + req.id, req, 'dm isteği');
 
-/** Post sil */
-async function deletePostFromFirebase(postId) {
-  try {
-    await remove(ref(rtdb, 'posts/' + postId));
-  } catch (e) {
-    console.error('Firebase post silme hatası:', e);
-  }
+// ============================================================
+// FIREBASE VERİ: GRUP / GRUP SOHBETİ
+// ============================================================
+export const saveGroupToFirebase = (g) => put('groups/' + g.id, g, 'grup');
+export async function removeGroupFromFirebase(id) {
+  await del('groups/' + id);
+  await del('group_chats/' + id);
 }
-
-/** Tüm postları Firebase'den çek (en yeni 100) */
-async function loadPostsFromFirebase() {
+export const saveGroupChatMsgToFirebase = (groupId, msg) => put(`group_chats/${groupId}/${msg.id}`, msg, 'grup mesajı');
+export async function loadGroupChatsFromFirebase(groupId) {
   try {
-    const snap = await get(ref(rtdb, 'posts'));
-    if (!snap.exists()) return [];
-    const posts = Object.values(snap.val());
-    posts.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    return posts.slice(0, MAX_POSTS);
-  } catch (e) {
-    console.error('Firebase posts yükleme hatası:', e);
-    return [];
-  }
-}
-
-/** Yorum kaydet */
-async function saveCommentToFirebase(comment) {
-  try {
-    await set(ref(rtdb, `comments/${comment.postId}/${comment.id}`), comment);
-  } catch (e) {
-    console.error('Firebase comment kaydetme hatası:', e);
-  }
-}
-
-/** Bir postun yorumlarını çek */
-async function loadCommentsForPost(postId) {
-  try {
-    const snap = await get(ref(rtdb, 'comments/' + postId));
-    if (!snap.exists()) return [];
-    return Object.values(snap.val());
-  } catch (e) {
-    return [];
-  }
-}
-
-/** Tüm yorumları çek */
-async function loadAllCommentsFromFirebase() {
-  try {
-    const snap = await get(ref(rtdb, 'comments'));
-    if (!snap.exists()) return [];
-    const all = [];
-    const data = snap.val();
-    for (const postId in data) {
-      for (const cid in data[postId]) {
-        all.push(data[postId][cid]);
-      }
-    }
-    return all;
-  } catch (e) {
-    return [];
-  }
-}
-
-/** DM kaydet */
-async function saveDmToFirebase(msg) {
-  try {
-    const chatId = getChatId(msg.sender, msg.recipient);
-    await set(ref(rtdb, `dms/${chatId}/${msg.id}`), msg);
-  } catch (e) {
-    console.error('Firebase DM kaydetme hatası:', e);
-  }
-}
-
-/** İki kullanıcı arasındaki sohbeti çek */
-async function loadChatFromFirebase(user1, user2) {
-  try {
-    const chatId = getChatId(user1, user2);
-    const snap = await get(ref(rtdb, 'dms/' + chatId));
-    if (!snap.exists()) return [];
-    const msgs = Object.values(snap.val());
+    const snap = await get(ref(rtdb, 'group_chats/' + groupId));
+    const msgs = listFrom(snap);
     msgs.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
     return msgs;
-  } catch (e) {
-    return [];
-  }
+  } catch (e) { return []; }
 }
 
-/** Kullanıcının tüm DM'lerini çek (son 30 gün veya son 200 mesaj) */
-async function loadUserDmsFromFirebase(username) {
-  try {
-    const snap = await get(ref(rtdb, 'dms'));
-    if (!snap.exists()) return [];
-    const all = [];
-    const data = snap.val();
-    for (const chatId in data) {
-      if (chatId.includes(username)) {
-        for (const mid in data[chatId]) {
-          all.push(data[chatId][mid]);
+// ============================================================
+// FIREBASE VERİ: BAN / OYUN / KOD
+// ============================================================
+export const saveBanToFirebase = (ban) => put('bans/' + ban.username, ban, 'ban');
+export const removeBanFromFirebase = (username) => del('bans/' + username);
+export const saveGameToFirebase = (game) => put('games/' + game.id, game, 'oyun');
+export const removeGameFromFirebase = (id) => del('games/' + id);
+export const saveCodeToFirebase = (code) => put('codes/' + code.id, code, 'kod');
+export const removeCodeFromFirebase = (id) => del('codes/' + id);
+
+// ============================================================
+// FIREBASE: TOPLU YÜKLEME (giriş sonrası)
+// Her alan başarısız olursa null döner → script yerel veriyi korur
+// ============================================================
+export async function fetchAllFromFirebase(username, postLimit = 100) {
+  const safe = async (fn, label) => {
+    try { return await fn(); }
+    catch (e) { console.warn('[core] ' + label + ' yüklenemedi:', e); return null; }
+  };
+  const [users, posts, comments, groups, bans, dmReqs, dms, games, codes] = await Promise.all([
+    safe(async () => { const s = await get(ref(rtdb, 'users')); return s.exists() ? s.val() : {}; }, 'users'),
+    safe(async () => {
+      const s = await get(ref(rtdb, 'posts'));
+      const arr = listFrom(s);
+      arr.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      return arr.slice(0, postLimit);
+    }, 'posts'),
+    safe(async () => {
+      const s = await get(ref(rtdb, 'comments'));
+      const all = [];
+      if (s.exists()) {
+        const data = s.val();
+        for (const pid in data) for (const cid in data[pid]) all.push(data[pid][cid]);
+      }
+      return all;
+    }, 'comments'),
+    safe(async () => listFrom(await get(ref(rtdb, 'groups'))), 'groups'),
+    safe(async () => listFrom(await get(ref(rtdb, 'bans'))), 'bans'),
+    safe(async () => listFrom(await get(ref(rtdb, 'dm_requests'))), 'dm_requests'),
+    safe(async () => {
+      if (!username) return [];
+      const s = await get(ref(rtdb, 'dms'));
+      const out = [];
+      if (s.exists()) {
+        const data = s.val();
+        for (const chatId in data) {
+          if (!chatId.includes(username)) continue; // hızlı ön eleme
+          for (const mid in data[chatId]) {
+            const m = data[chatId][mid];
+            // kesin kontrol: "ali" ile "ali2" karışmasın
+            if (m && (m.sender === username || m.recipient === username)) out.push(m);
+          }
         }
       }
-    }
-    all.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-    return all.slice(0, 300); // son 300 mesaj
-  } catch (e) {
-    return [];
-  }
-}
-
-/** Grup kaydet */
-async function saveGroupToFirebase(group) {
-  try {
-    await set(ref(rtdb, 'groups/' + group.id), group);
-  } catch (e) {
-    console.error('Firebase group kaydetme hatası:', e);
-  }
-}
-
-/** Tüm grupları çek */
-async function loadGroupsFromFirebase() {
-  try {
-    const snap = await get(ref(rtdb, 'groups'));
-    if (!snap.exists()) return [];
-    return Object.values(snap.val());
-  } catch (e) {
-    return [];
-  }
-}
-
-/** Ban kaydet */
-async function saveBanToFirebase(ban) {
-  try {
-    await set(ref(rtdb, 'bans/' + ban.username), ban);
-  } catch (e) {
-    console.error('Firebase ban kaydetme hatası:', e);
-  }
-}
-
-/** Ban sil */
-async function removeBanFromFirebase(username) {
-  try {
-    await remove(ref(rtdb, 'bans/' + username));
-  } catch (e) {}
-}
-
-/** Tüm banları çek */
-async function loadBansFromFirebase() {
-  try {
-    const snap = await get(ref(rtdb, 'bans'));
-    if (!snap.exists()) return [];
-    return Object.values(snap.val());
-  } catch (e) {
-    return [];
-  }
-}
-
-/** DM Request kaydet */
-async function saveDmRequestToFirebase(req) {
-  try {
-    await set(ref(rtdb, 'dm_requests/' + req.id), req);
-  } catch (e) {}
-}
-
-/** DM Request'leri çek */
-async function loadDmRequestsFromFirebase() {
-  try {
-    const snap = await get(ref(rtdb, 'dm_requests'));
-    if (!snap.exists()) return [];
-    return Object.values(snap.val());
-  } catch (e) {
-    return [];
-  }
+      out.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+      return out.slice(0, 300);
+    }, 'dms'),
+    safe(async () => listFrom(await get(ref(rtdb, 'games'))).filter(g => g.id), 'games'),
+    safe(async () => listFrom(await get(ref(rtdb, 'codes'))).filter(c => c.id), 'codes')
+  ]);
+  return { users, posts, comments, groups, bans, dmReqs, dms, games, codes };
 }
 
 // ============================================================
-// HİBRİT YÜKLEME (Uygulama açılınca çağır)
+// FIREBASE: CANLI DİNLEME
 // ============================================================
-async function loadEverythingFromFirebase() {
-  logSystem('Firebase\'den veriler yükleniyor...');
-  
+/** Postlar değişince cb(rawPostArray) çağrılır. Dönen fonksiyon aboneliği kapatır. */
+export function subscribePostsRealtime(cb) {
+  return onValue(ref(rtdb, 'posts'), (snap) => {
+    if (!snap.exists()) return;
+    cb(Object.values(snap.val()).filter(Boolean));
+  }, (err) => console.warn('[core] posts dinleme hatası:', err));
+}
+/** Grup sohbeti: cb(sortedMessages) */
+export function subscribeGroupChatRealtime(groupId, cb) {
+  return onValue(ref(rtdb, 'group_chats/' + groupId), (snap) => {
+    const msgs = listFrom(snap);
+    msgs.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+    cb(msgs);
+  }, (err) => console.warn('[core] grup sohbeti dinleme hatası:', err));
+}
+
+// ============================================================
+// MQTT
+// ============================================================
+let mqttClient = null;
+
+export function isMqttLive() { return !!(mqttClient && mqttClient.connected); }
+
+/**
+ * opts: { clientId, topics: [], onConnect(), onStatus(state), onMessage(topic, data) }
+ * state: 'connected' | 'offline' | 'reconnecting' | 'error'
+ */
+export function mqttConnect(opts) {
+  mqttDisconnect(); // çift bağlantıyı engelle
+  const lib = globalThis.mqtt;
+  if (!lib) { opts.onStatus?.('error'); return null; }
+  let client;
   try {
-    const [users, posts, comments, groups, bans, dmReqs] = await Promise.all([
-      loadAllUsersFromFirebase(),
-      loadPostsFromFirebase(),
-      loadAllCommentsFromFirebase(),
-      loadGroupsFromFirebase(),
-      loadBansFromFirebase(),
-      loadDmRequestsFromFirebase()
-    ]);
+    client = lib.connect(BROKER_URL, {
+      clientId: opts.clientId, clean: true, connectTimeout: 10000, reconnectPeriod: 3000, keepalive: 60
+    });
+  } catch (e) { opts.onStatus?.('error'); return null; }
+  mqttClient = client;
 
-    // Kullanıcılar
-    if (users && Object.keys(users).length > 0) {
-      usersDb = { ...usersDb, ...users };
-    }
+  client.on('connect', () => {
+    if (client !== mqttClient) return;
+    (opts.topics || []).forEach(t => client.subscribe(t));
+    opts.onStatus?.('connected');
+    opts.onConnect?.();
+  });
+  client.on('message', (topic, payload) => {
+    if (client !== mqttClient) return;
+    try { opts.onMessage?.(topic, JSON.parse(payload.toString())); } catch (e) {}
+  });
+  client.on('error', () => { if (client === mqttClient) opts.onStatus?.('error'); });
+  client.on('offline', () => { if (client === mqttClient) opts.onStatus?.('offline'); });
+  client.on('reconnect', () => { if (client === mqttClient) opts.onStatus?.('reconnecting'); });
+  return client;
+}
 
-    // Postlar (Firebase kaynak of truth)
-    if (posts && posts.length > 0) {
-      // Mevcut IndexedDB postlarıyla birleştir, ID'ye göre unique tut
-      const map = new Map();
-      postsDb.forEach(p => map.set(p.id, p));
-      posts.forEach(p => map.set(p.id, p));
-      postsDb = Array.from(map.values())
-        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
-        .slice(0, MAX_POSTS);
-    }
-
-    // Yorumlar
-    if (comments && comments.length > 0) {
-      const map = new Map();
-      commentsDb.forEach(c => map.set(c.id, c));
-      comments.forEach(c => map.set(c.id, c));
-      commentsDb = Array.from(map.values());
-    }
-
-    // Gruplar
-    if (groups && groups.length > 0) {
-      const map = new Map();
-      groupsDb.forEach(g => map.set(g.id, g));
-      groups.forEach(g => map.set(g.id, g));
-      groupsDb = Array.from(map.values());
-    }
-
-    // Banlar
-    if (bans && bans.length > 0) {
-      bannedUsers = bans.filter(b => new Date(b.until).getTime() > Date.now());
-    }
-
-    // DM Requests
-    if (dmReqs && dmReqs.length > 0) {
-      const map = new Map();
-      dmRequestsDb.forEach(r => map.set(r.id, r));
-      dmReqs.forEach(r => map.set(r.id, r));
-      dmRequestsDb = Array.from(map.values());
-    }
-
-    // Kullanıcının kendi DM'lerini de yükle
-    if (currentUser) {
-      const myDms = await loadUserDmsFromFirebase(currentUser.username);
-      if (myDms.length > 0) {
-        const map = new Map();
-        dmsDb.forEach(m => map.set(m.id, m));
-        myDms.forEach(m => map.set(m.id, m));
-        dmsDb = Array.from(map.values());
-      }
-    }
-
-    // IndexedDB'ye de kaydet (offline cache)
-    await Promise.all([
-      saveUsersToDB(),
-      savePostsToDB(),
-      saveCommentsToDB(),
-      saveGroupsToDB(),
-      saveBannedUsersToDB(),
-      saveDmRequestsToDB(),
-      saveMessagesToDB()
-    ]);
-
-    logSystem(`Firebase yüklendi → ${Object.keys(usersDb).length} kullanıcı, ${postsDb.length} post, ${dmsDb.length} mesaj`);
+/** payload obje de olabilir string de. Bağlı değilse false döner. */
+export function mqttPublish(topic, payload) {
+  if (!isMqttLive()) return false;
+  try {
+    mqttClient.publish(topic, typeof payload === 'string' ? payload : JSON.stringify(payload));
     return true;
-  } catch (e) {
-    console.error('Firebase yükleme hatası:', e);
-    logSystem('Firebase yükleme hatası, IndexedDB kullanılıyor');
-    return false;
+  } catch (e) { return false; }
+}
+export function mqttSubscribe(topic) { if (isMqttLive()) mqttClient.subscribe(topic); }
+export function mqttUnsubscribe(topic) { if (isMqttLive()) mqttClient.unsubscribe(topic); }
+export function mqttDisconnect() {
+  if (mqttClient) {
+    const c = mqttClient;
+    mqttClient = null;
+    try { c.end(true); } catch (e) {}
   }
 }
 
-// ============================================================
-// HİBRİT YAZMA ÖRNEKLERİ (mevcut fonksiyonların içine ekle)
-// ============================================================
-
-/*
-=== submitPost içine eklenecek (post oluşturulduktan sonra) ===
-
-  // 1. Firebase'e kaydet (kalıcı)
-  await savePostToFirebase(post);
-  
-  // 2. MQTT ile yayınla (anlık)
-  if (mqttClient?.connected) {
-    mqttClient.publish(TOPICS.POSTS, JSON.stringify({ type: 'NEW_POST', post }));
-  }
-
-=== sendDirectMessage içine eklenecek ===
-
-  // 1. Firebase'e kaydet
-  await saveDmToFirebase(msg);
-  
-  // 2. MQTT ile alıcıya gönder
-  if (mqttClient?.connected) {
-    mqttClient.publish(TOPICS.DM + selectedDmUser, JSON.stringify({ type: 'DIRECT_MESSAGE', message: msg }));
-  }
-
-=== toggleLike içine eklenecek ===
-
-  // Like değişince postu Firebase'e tekrar yaz
-  await savePostToFirebase(post);
-  
-  if (mqttClient?.connected) {
-    mqttClient.publish(TOPICS.LIKES, JSON.stringify({ type: 'LIKE_UPDATE', postId: post.id, likes: post.likes }));
-  }
-
-=== modBanUser içine eklenecek ===
-
-  await saveBanToFirebase(ban);
-  if (mqttClient?.connected) {
-    mqttClient.publish(TOPICS.MOD, JSON.stringify({ type: 'BAN_USER', ban }));
-  }
-
-=== modUnbanUser ===
-
-  await removeBanFromFirebase(targetUsername);
-  if (mqttClient?.connected) {
-    mqttClient.publish(TOPICS.MOD, JSON.stringify({ type: 'UNBAN_USER', username: targetUsername }));
-  }
-*/
-
-// ============================================================
-// INIT'te çağırılacak yer
-// ============================================================
-
-/*
-window.addEventListener('DOMContentLoaded', async () => {
-  // ... mevcut IndexedDB yükleme kodu ...
-
-  // Firebase'den de yükle (kaynak of truth)
-  await loadEverythingFromFirebase();
-
-  // ... session kontrolü vs. ...
-});
-*/
-
-console.log('%c[MSZ] Hibrit Core yüklendi (MQTT + Firebase)', 'color:#06b6d4;font-weight:bold');
+console.log('%c[MSZ] HYBRID CORE v3.7 yüklendi (Firebase + MQTT)', 'color:#06b6d4;font-weight:bold');
