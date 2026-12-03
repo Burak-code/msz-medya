@@ -1,32 +1,23 @@
 // ============================================================
-// FIREBASE
+// MSZ MEDYA v3.7 — script.js
+// Firebase + MQTT ile ilgili her şey HYBRID_CORE.js içindedir.
 // ============================================================
-import { initializeApp } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-app.js";
 import {
-  getAuth, GoogleAuthProvider, signInWithPopup,
-  createUserWithEmailAndPassword, signInWithEmailAndPassword,
-  sendPasswordResetEmail, updatePassword, setPersistence, browserLocalPersistence, browserSessionPersistence, onAuthStateChanged,
-  EmailAuthProvider, reauthenticateWithCredential, deleteUser
-} from "https://www.gstatic.com/firebasejs/13.0.0/firebase-auth.js";
-import {
-  getDatabase, ref, set, get, onValue, remove, update
-} from "https://www.gstatic.com/firebasejs/13.0.0/firebase-database.js";
-
-const firebaseConfig = {
-  apiKey: "AIzaSyBbiDswqgpi-8T6T_CBuTom7PtVeyLnoDU",
-  authDomain: "msz-medya-a68ca.firebaseapp.com",
-  projectId: "msz-medya-a68ca",
-  storageBucket: "msz-medya-a68ca.firebasestorage.app",
-  messagingSenderId: "452284826650",
-  appId: "1:452284826650:web:0bd0fbf29c7b67b35efda3",
-  databaseURL: "https://msz-medya-a68ca-default-rtdb.europe-west1.firebasedatabase.app"
-};
-
-const firebaseApp = initializeApp(firebaseConfig);
-const auth = getAuth(firebaseApp);
-const rtdb = getDatabase(firebaseApp);
-const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+  TOPICS, isValidUsername,
+  fbRegister, fbLogin, fbGoogleLogin, fbSignOut, fbSendPasswordReset,
+  fbChangePassword, fbReauthenticate, fbDeleteCurrentUser, fbOnAuthChange, resolveUsername,
+  saveUserToFirebase, loadUserFromFirebase, removeUserFromFirebase,
+  savePostToFirebase, deletePostFromFirebase,
+  saveCommentToFirebase, removeCommentFromFirebase,
+  saveDmToFirebase, removeDmFromFirebase, saveDmRequestToFirebase,
+  saveGroupToFirebase, removeGroupFromFirebase,
+  saveGroupChatMsgToFirebase, loadGroupChatsFromFirebase,
+  saveBanToFirebase, removeBanFromFirebase,
+  saveGameToFirebase, removeGameFromFirebase,
+  saveCodeToFirebase, removeCodeFromFirebase,
+  fetchAllFromFirebase, subscribePostsRealtime, subscribeGroupChatRealtime,
+  mqttConnect, mqttPublish, mqttDisconnect, isMqttLive
+} from "./HYBRID_CORE.js";
 
 // ============================================================
 // OYUNLAR
@@ -45,20 +36,6 @@ const OYUNLAR = [
 const gecerliKod = "000000000f00000₺000044ertugrulveMSZ";
 const tikRengi = "blue";
 
-const BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
-const TOPIC_PREFIX = 'social_pulse_net_v3/';
-const TOPICS = {
-  POSTS: TOPIC_PREFIX + 'posts',
-  LIKES: TOPIC_PREFIX + 'likes',
-  USERS: TOPIC_PREFIX + 'users',
-  FOLLOWS: TOPIC_PREFIX + 'follows',
-  DM: TOPIC_PREFIX + 'dm/',
-  DM_REQUESTS: TOPIC_PREFIX + 'dm_requests',
-  COMMENTS: TOPIC_PREFIX + 'comments',
-  GROUPS: TOPIC_PREFIX + 'groups',
-  GROUP_CHAT: TOPIC_PREFIX + 'group_chat/',
-  MOD: TOPIC_PREFIX + 'mod'
-};
 const POST_COOLDOWN_MS = 180000;
 const MAX_POSTS = 100;
 const DB_NAME = 'MSZMedyaDB';
@@ -220,7 +197,7 @@ const EMOJI_LIST = [
 // ============================================================
 // STATE
 // ============================================================
-let currentUser = null, mqttClient = null, activeTab = 'feed', selectedDmUser = null, viewingPublicUsername = null;
+let currentUser = null, activeTab = 'feed', selectedDmUser = null, viewingPublicUsername = null;
 let tempAvatarBase64 = null, isMqttConnected = false, isDBReady = false, lastPostTime = 0, selectedGroupId = null;
 let usersDb = {}, postsDb = [], dmsDb = [], commentsDb = [], groupsDb = [], groupChatsDb = {};
 let dmRequestsDb = [], bannedUsers = [], gamesDb = [], gamesViewMode = 'all'; // all | mine
@@ -251,6 +228,7 @@ let pendingDownloadFiles = null;
 let mediaRecorder = null, audioChunks = [], recordingTimer = null, recordingSeconds = 0;
 let modBanTarget = null, modDeletePostTarget = null;
 let currentGameUrl = null, currentGameName = null, isGameFullscreen = false;
+let loggingIn = false, appLaunched = false;
 let rtdbPostsUnsub = null;
 let rtdbGroupChatUnsubs = {};
 let animationsEnabled = true;
@@ -449,137 +427,12 @@ async function loadAllFromDB() {
 }
 
 // ============================================================
-// FIREBASE HELPERS
+// FIREBASE ENTEGRASYONU (asıl fonksiyonlar HYBRID_CORE.js'de)
 // ============================================================
-function getChatId(user1, user2) { return [user1, user2].sort().join('_'); }
-
-async function saveUserToFirebase(user) {
-  if (!user?.username) return;
-  try {
-    await set(ref(rtdb, 'users/' + user.username), {
-      username: user.username, fullname: user.fullname || user.username, bio: user.bio || '',
-      color: user.color || 'bg-blue-600', avatarUrl: user.avatarUrl || null,
-      followers: user.followers || [], following: user.following || [],
-      neonColor: user.neonColor || null, hasTik: !!user.hasTik, tikRengi: user.tikRengi || null,
-      postCount: typeof user.postCount === 'number' ? user.postCount : 0,
-      country: user.country || null,
-      birthDate: user.birthDate || null,
-      joinedAt: user.joinedAt || new Date().toISOString(), lastSeen: new Date().toISOString()
-    });
-  } catch (e) { console.error('FB user save:', e); }
-}
-
-async function loadAllUsersFromFirebase() {
-  try {
-    const snap = await get(ref(rtdb, 'users'));
-    return snap.exists() ? snap.val() : {};
-  } catch (e) { return {}; }
-}
-
-async function savePostToFirebase(post) {
-  try { await set(ref(rtdb, 'posts/' + post.id), post); } catch (e) { console.error('FB post save:', e); }
-}
-async function deletePostFromFirebase(postId) {
-  try { await remove(ref(rtdb, 'posts/' + postId)); } catch (e) {}
-}
-async function loadPostsFromFirebase() {
-  try {
-    const snap = await get(ref(rtdb, 'posts'));
-    if (!snap.exists()) return [];
-    const posts = Object.values(snap.val()).map(normalizePost).filter(Boolean);
-    posts.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    return posts.slice(0, MAX_POSTS);
-  } catch (e) { return []; }
-}
-
-async function saveCommentToFirebase(comment) {
-  try { await set(ref(rtdb, `comments/${comment.postId}/${comment.id}`), comment); } catch (e) {}
-}
-async function loadAllCommentsFromFirebase() {
-  try {
-    const snap = await get(ref(rtdb, 'comments'));
-    if (!snap.exists()) return [];
-    const all = [];
-    const data = snap.val();
-    for (const postId in data) for (const cid in data[postId]) all.push(data[postId][cid]);
-    return all;
-  } catch (e) { return []; }
-}
-
-async function saveDmToFirebase(msg) {
-  try {
-    const chatId = getChatId(msg.sender, msg.recipient);
-    await set(ref(rtdb, `dms/${chatId}/${msg.id}`), msg);
-  } catch (e) {}
-}
-async function loadUserDmsFromFirebase(username) {
-  try {
-    const snap = await get(ref(rtdb, 'dms'));
-    if (!snap.exists()) return [];
-    const all = [];
-    const data = snap.val();
-    for (const chatId in data) {
-      if (chatId.includes(username)) for (const mid in data[chatId]) all.push(data[chatId][mid]);
-    }
-    all.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-    return all.slice(0, 300);
-  } catch (e) { return []; }
-}
-
-async function saveGroupToFirebase(group) {
-  try { await set(ref(rtdb, 'groups/' + group.id), group); } catch (e) {}
-}
-async function loadGroupsFromFirebase() {
-  try {
-    const snap = await get(ref(rtdb, 'groups'));
-    return snap.exists() ? Object.values(snap.val()) : [];
-  } catch (e) { return []; }
-}
-
-async function saveBanToFirebase(ban) {
-  try { await set(ref(rtdb, 'bans/' + ban.username), ban); } catch (e) {}
-}
-async function removeBanFromFirebase(username) {
-  try { await remove(ref(rtdb, 'bans/' + username)); } catch (e) {}
-}
-async function loadBansFromFirebase() {
-  try {
-    const snap = await get(ref(rtdb, 'bans'));
-    return snap.exists() ? Object.values(snap.val()) : [];
-  } catch (e) { return []; }
-}
-
-async function saveDmRequestToFirebase(req) {
-  try { await set(ref(rtdb, 'dm_requests/' + req.id), req); } catch (e) {}
-}
-async function loadDmRequestsFromFirebase() {
-  try {
-    const snap = await get(ref(rtdb, 'dm_requests'));
-    return snap.exists() ? Object.values(snap.val()) : [];
-  } catch (e) { return []; }
-}
-
-// Grup sohbeti
-async function saveGroupChatMsgToFirebase(groupId, msg) {
-  try { await set(ref(rtdb, `group_chats/${groupId}/${msg.id}`), msg); } catch (e) {}
-}
-async function loadGroupChatsFromFirebase(groupId) {
-  try {
-    const snap = await get(ref(rtdb, 'group_chats/' + groupId));
-    if (!snap.exists()) return [];
-    const msgs = Object.values(snap.val());
-    msgs.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-    return msgs;
-  } catch (e) { return []; }
-}
-
 function subscribeToRTDBPosts() {
-  if (rtdbPostsUnsub) rtdbPostsUnsub();
-  const postsRef = ref(rtdb, 'posts');
-  rtdbPostsUnsub = onValue(postsRef, (snapshot) => {
-    if (!snapshot.exists()) return;
-    const data = snapshot.val();
-    const rtdbPosts = Object.values(data).map(normalizePost).filter(Boolean);
+  unsubscribeFromRTDBPosts();
+  rtdbPostsUnsub = subscribePostsRealtime((raw) => {
+    const rtdbPosts = raw.map(normalizePost).filter(Boolean);
     let changed = false;
     rtdbPosts.forEach(rp => {
       const existingIdx = postsDb.findIndex(p => p.id === rp.id);
@@ -602,12 +455,8 @@ function unsubscribeFromRTDBPosts() {
 }
 
 function subscribeToGroupChat(groupId) {
-  if (rtdbGroupChatUnsubs[groupId]) rtdbGroupChatUnsubs[groupId]();
-  const chatRef = ref(rtdb, 'group_chats/' + groupId);
-  rtdbGroupChatUnsubs[groupId] = onValue(chatRef, (snapshot) => {
-    if (!snapshot.exists()) { groupChatsDb[groupId] = []; return; }
-    const msgs = Object.values(snapshot.val());
-    msgs.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+  unsubscribeFromGroupChat(groupId);
+  rtdbGroupChatUnsubs[groupId] = subscribeGroupChatRealtime(groupId, (msgs) => {
     groupChatsDb[groupId] = msgs;
     if (selectedGroupId === groupId && currentGroupTab === 'chat') renderGroupChatMessages();
   });
@@ -616,77 +465,89 @@ function unsubscribeFromGroupChat(groupId) {
   if (rtdbGroupChatUnsubs[groupId]) { rtdbGroupChatUnsubs[groupId](); delete rtdbGroupChatUnsubs[groupId]; }
 }
 
+/**
+ * Aynı Firebase hesabına (firebaseUid) bağlı birden fazla kullanıcı kaydı varsa teke indirir.
+ * Giriş yapmış kullanıcının kaydı her zaman korunur.
+ */
+function dedupeUsersByUid() {
+  const byUid = new Map();
+  Object.values(usersDb).forEach(u => {
+    if (!u || !u.firebaseUid) return;
+    if (!byUid.has(u.firebaseUid)) byUid.set(u.firebaseUid, []);
+    byUid.get(u.firebaseUid).push(u);
+  });
+  const removed = [];
+  byUid.forEach((list, uid) => {
+    if (list.length < 2) return;
+    const keep = (currentUser && list.find(u => u.username === currentUser.username))
+      || [...list].sort((a, b) => new Date(a.joinedAt || 0) - new Date(b.joinedAt || 0))[0];
+    list.forEach(u => {
+      if (u === keep) return;
+      delete usersDb[u.username];
+      removed.push({ username: u.username, uid });
+    });
+  });
+  // Kendi hesabımın kopyalarını Firebase'den de temizle
+  removed.forEach(r => {
+    if (currentUser && r.uid === currentUser.firebaseUid && isValidUsername(r.username)) removeUserFromFirebase(r.username);
+  });
+  if (removed.length) console.warn('[MSZ] Çift kullanıcı kayıtları temizlendi:', removed.map(r => r.username));
+  return removed;
+}
+
+function mergeById(localArr, remoteArr) {
+  const map = new Map();
+  (localArr || []).forEach(x => { if (x && x.id) map.set(x.id, x); });
+  (remoteArr || []).forEach(x => { if (x && x.id) map.set(x.id, x); });
+  return Array.from(map.values());
+}
+
 async function loadEverythingFromFirebase() {
   try {
     logSystem("Firebase'den veriler yükleniyor...");
-    const [users, posts, comments, groups, bans, dmReqs] = await Promise.all([
-      loadAllUsersFromFirebase(),
-      loadPostsFromFirebase(),
-      loadAllCommentsFromFirebase(),
-      loadGroupsFromFirebase(),
-      loadBansFromFirebase(),
-      loadDmRequestsFromFirebase()
-    ]);
+    const r = await fetchAllFromFirebase(currentUser?.username, MAX_POSTS);
 
-    if (users && Object.keys(users).length > 0) usersDb = { ...usersDb, ...users };
-
-    if (posts && posts.length > 0) {
-      const map = new Map();
-      postsDb.forEach(p => { if (p && p.id) map.set(p.id, p); });
-      posts.forEach(p => { if (p && p.id) map.set(p.id, p); });
-      postsDb = Array.from(map.values())
-        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
-        .slice(0, MAX_POSTS);
+    if (r.users && Object.keys(r.users).length > 0) {
+      Object.entries(r.users).forEach(([key, v]) => {
+        if (!v || !v.username) return;
+        const merged = { ...(usersDb[key] || {}), ...v, followers: v.followers || [], following: v.following || [] };
+        if (currentUser && key === currentUser.username) {
+          Object.assign(currentUser, merged);
+          usersDb[key] = currentUser;
+        } else usersDb[key] = merged;
+      });
     }
+    dedupeUsersByUid();
 
-    if (comments && comments.length > 0) {
-      const map = new Map();
-      commentsDb.forEach(c => map.set(c.id, c));
-      comments.forEach(c => map.set(c.id, c));
-      commentsDb = Array.from(map.values());
+    if (r.posts && r.posts.length > 0) {
+      postsDb = mergeById(postsDb, r.posts.map(normalizePost).filter(Boolean))
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, MAX_POSTS);
     }
-
-    if (groups && groups.length > 0) {
-      const map = new Map();
-      groupsDb.forEach(g => map.set(g.id, g));
-      groups.forEach(g => map.set(g.id, g));
-      groupsDb = Array.from(map.values());
-    }
-
-    if (bans && bans.length > 0) bannedUsers = bans.filter(b => new Date(b.until).getTime() > Date.now());
-
-    if (dmReqs && dmReqs.length > 0) {
-      const map = new Map();
-      dmRequestsDb.forEach(r => map.set(r.id, r));
-      dmReqs.forEach(r => map.set(r.id, r));
-      dmRequestsDb = Array.from(map.values());
-    }
-
-    if (currentUser) {
-      const myDms = await loadUserDmsFromFirebase(currentUser.username);
-      if (myDms.length > 0) {
-        const map = new Map();
-        dmsDb.forEach(m => map.set(m.id, m));
-        myDms.forEach(m => map.set(m.id, m));
-        dmsDb = Array.from(map.values());
-      }
-    }
+    if (r.comments && r.comments.length > 0) commentsDb = mergeById(commentsDb, r.comments);
+    if (r.groups && r.groups.length > 0) groupsDb = mergeById(groupsDb, r.groups);
+    if (r.dmReqs && r.dmReqs.length > 0) dmRequestsDb = mergeById(dmRequestsDb, r.dmReqs);
+    if (r.dms && r.dms.length > 0) dmsDb = mergeById(dmsDb, r.dms);
+    if (r.games && r.games.length > 0) gamesDb = mergeById(gamesDb, r.games);
+    if (r.codes && r.codes.length > 0) codesDb = mergeById(codesDb, r.codes);
+    // Ban listesi: Firebase kaynak of truth (kaldırılan banlar geri gelmesin)
+    if (Array.isArray(r.bans)) bannedUsers = r.bans.filter(b => new Date(b.until).getTime() > Date.now());
 
     await Promise.all([
-      saveUsersToDB(), savePostsToDB(), saveCommentsToDB(),
-      saveGroupsToDB(), saveBannedUsersToDB(), saveDmRequestsToDB(), saveMessagesToDB()
+      saveUsersToDB(), savePostsToDB(), saveCommentsToDB(), saveGroupsToDB(),
+      saveBannedUsersToDB(), saveDmRequestsToDB(), saveMessagesToDB(), saveGamesToDB(), saveCodesToDB()
     ]);
 
     logSystem(`Firebase yüklendi → ${Object.keys(usersDb).length} kullanıcı, ${postsDb.length} post, ${dmsDb.length} mesaj`);
 
-    // ✅ KRİTİK: Firebase'den gelen verileri hemen ekrana yansıt
     try { renderFeed(); } catch (e) { console.error('renderFeed after FB:', e); }
     try { renderUsersLeaderboard(); } catch (e) {}
     try { renderDmUserList(); } catch (e) {}
     try { renderDmRequestsInbox(); } catch (e) {}
     try { renderGroups(); } catch (e) {}
+    try { renderGames(); } catch (e) {}
+    try { if (activeTab === 'library') renderLibrary(); } catch (e) {}
     try { if (activeTab === 'profile') renderProfileTab(); } catch (e) {}
-
+    try { updateUserUI(); } catch (e) {}
     return true;
   } catch (e) {
     console.error('Firebase yükleme hatası:', e);
@@ -902,10 +763,10 @@ async function modBanUser(targetUsername, hours, reason) {
   bannedUsers.push(ban);
   await saveBannedUsersToDB();
   await saveBanToFirebase(ban);
-  if (mqttClient?.connected) {
-    mqttClient.publish(TOPICS.MOD, JSON.stringify({ type: 'BAN_USER', ban }));
+  if (isMqttLive()) {
+    mqttPublish(TOPICS.MOD, JSON.stringify({ type: 'BAN_USER', ban }));
     const notifMsg = { id: 'notif_' + Date.now(), to: targetUsername, from: 'MOD', text: `Hesabınız ${hours} saat süreyle askıya alındı. Sebep: ${reason}`, type: 'mod_ban', timestamp: new Date().toISOString() };
-    mqttClient.publish(TOPICS.MOD, JSON.stringify({ type: 'MOD_NOTIFY', notif: notifMsg }));
+    mqttPublish(TOPICS.MOD, JSON.stringify({ type: 'MOD_NOTIFY', notif: notifMsg }));
   }
   showToast(`🔨 @${targetUsername} ${hours} saat banlandı.`, 'mod');
   renderModPanel();
@@ -916,7 +777,7 @@ async function modUnbanUser(targetUsername) {
   bannedUsers = bannedUsers.filter(b => b.username !== targetUsername);
   await saveBannedUsersToDB();
   await removeBanFromFirebase(targetUsername);
-  if (mqttClient?.connected) mqttClient.publish(TOPICS.MOD, JSON.stringify({ type: 'UNBAN_USER', username: targetUsername }));
+  if (isMqttLive()) mqttPublish(TOPICS.MOD, JSON.stringify({ type: 'UNBAN_USER', username: targetUsername }));
   showToast(`✅ @${targetUsername} banı kaldırıldı.`, 'success');
   renderModPanel();
 }
@@ -938,8 +799,8 @@ async function modRemoveTik(targetUsername) {
   if (!target || !target.hasTik) { showToast('Bu kullanıcının tiki yok.', 'info'); return; }
   if (!confirm(`@${targetUsername} kullanıcısının tikini kaldırmak istediğine emin misin?`)) return;
   await removeUserTik(targetUsername);
-  if (mqttClient?.connected) {
-    mqttClient.publish(TOPICS.MOD, JSON.stringify({ type: 'REMOVE_TIK', username: targetUsername, by: currentUser.username }));
+  if (isMqttLive()) {
+    mqttPublish(TOPICS.MOD, JSON.stringify({ type: 'REMOVE_TIK', username: targetUsername, by: currentUser.username }));
   }
   showToast(`✅ @${targetUsername} tikini kaldırdın.`, 'mod');
   renderModPanel(); renderUsersLeaderboard();
@@ -977,7 +838,7 @@ async function confirmModDeletePost() {
   const authorUsername = post.author.username;
   const postText = post.text || '';
   await deletePostData(modDeletePostTarget, authorUsername);
-  if (mqttClient?.connected) mqttClient.publish(TOPICS.MOD, JSON.stringify({ type: 'MOD_DELETE_POST', postId: modDeletePostTarget, reason, by: currentUser.username, authorUsername }));
+  if (isMqttLive()) mqttPublish(TOPICS.MOD, JSON.stringify({ type: 'MOD_DELETE_POST', postId: modDeletePostTarget, reason, by: currentUser.username, authorUsername }));
   closeModDeletePostModal();
   renderFeed(); renderProfileTab(); updateUserUI();
   showToast(`✅ Gönderi silindi.`, 'mod');
@@ -1233,7 +1094,7 @@ function sendDmRequest(targetUsername) {
   dmRequestsDb.push(newReq);
   saveDmRequestsToDB();
   saveDmRequestToFirebase(newReq);
-  if (mqttClient?.connected) mqttClient.publish(TOPICS.DM_REQUESTS, JSON.stringify({ type: 'NEW_DM_REQUEST', request: newReq }));
+  if (isMqttLive()) mqttPublish(TOPICS.DM_REQUESTS, JSON.stringify({ type: 'NEW_DM_REQUEST', request: newReq }));
   showToast(`✅ @${targetUsername} isteği gönderildi!`, 'success');
   renderDmSearchResults();
   renderDmRequestsInbox();
@@ -1246,7 +1107,7 @@ async function acceptDmRequest(requestId) {
   req.status = 'accepted';
   await saveDmRequestsToDB();
   await saveDmRequestToFirebase(req);
-  if (mqttClient?.connected) mqttClient.publish(TOPICS.DM_REQUESTS, JSON.stringify({ type: 'DM_REQUEST_RESPONSE', request: req, action: 'accept' }));
+  if (isMqttLive()) mqttPublish(TOPICS.DM_REQUESTS, JSON.stringify({ type: 'DM_REQUEST_RESPONSE', request: req, action: 'accept' }));
   closeDmRequestModal();
   showToast(`✅ @${req.from} ile mesajlaşabilirsin!`, 'success');
   addNotification(`@${req.from} ile mesaj isteği kabul edildi 💬`);
@@ -1262,7 +1123,7 @@ async function rejectDmRequest(requestId) {
   req.status = 'rejected';
   await saveDmRequestsToDB();
   await saveDmRequestToFirebase(req);
-  if (mqttClient?.connected) mqttClient.publish(TOPICS.DM_REQUESTS, JSON.stringify({ type: 'DM_REQUEST_RESPONSE', request: req, action: 'reject' }));
+  if (isMqttLive()) mqttPublish(TOPICS.DM_REQUESTS, JSON.stringify({ type: 'DM_REQUEST_RESPONSE', request: req, action: 'reject' }));
   closeDmRequestModal();
   showToast(`❌ @${req.from} reddedildi.`, 'info');
   renderDmUserList();
@@ -1371,8 +1232,44 @@ function switchAuthTab(tab) {
 }
 window.switchAuthTab = switchAuthTab;
 
+async function finishLogin(fbUser, extra = {}) {
+  // Her giriş yolu (şifre / Google / oturum geri yükleme) buradan geçer → tek kullanıcı kaydı
+  const username = await resolveUsername(fbUser);
+  const remote = await loadUserFromFirebase(username);
+  const local = usersDb[username] || {};
+  const base = { ...local, ...(remote || {}) };
+  const isLocalMail = (fbUser.email || '').endsWith('@mszmedya.local');
+  const user = {
+    ...base,
+    ...extra,
+    username,
+    fullname: base.fullname || fbUser.displayName || username,
+    bio: base.bio || 'MSZ MEDYA üyesi.',
+    email: isLocalMail ? null : (fbUser.email || base.email || null),
+    firebaseUid: fbUser.uid,
+    color: base.color || USER_COLORS[Math.floor(Math.random() * USER_COLORS.length)],
+    avatarUrl: base.avatarUrl || fbUser.photoURL || null,
+    followers: (remote ? remote.followers : base.followers) || [],
+    following: (remote ? remote.following : base.following) || [],
+    neonColor: base.neonColor || null,
+    hasTik: !!base.hasTik,
+    tikRengi: base.tikRengi || null,
+    postCount: typeof base.postCount === 'number' ? base.postCount : postsDb.filter(p => p.author?.username === username).length,
+    joinedAt: base.joinedAt || new Date().toISOString()
+  };
+  usersDb[username] = user;
+  currentUser = user;
+  dedupeUsersByUid();
+  sessionStorage.setItem('sp_social_active_user', username);
+  await saveUsersToDB();
+  await saveUserToFirebase(user);
+  await launchMainApp();
+  return user;
+}
+
 async function handleRegister(e) {
   if (e) { e.preventDefault(); e.stopPropagation(); }
+  if (loggingIn) return false;
   try {
     const username = ($('reg-username')?.value || '').trim().toLowerCase();
     const password = $('reg-password')?.value || '';
@@ -1380,43 +1277,37 @@ async function handleRegister(e) {
     const birthDate = ($('reg-birthdate')?.value || '').trim();
 
     if (!username || !password) { showModal('Hata', 'Kullanıcı adı ve şifre zorunlu!'); return false; }
+    if (!/^[a-z0-9_]{3,20}$/.test(username)) { showModal('Hata', 'Kullanıcı adı 3-20 karakter olmalı (harf, rakam, _).'); return false; }
     if (!country) { showModal('Hata', 'Ülke seçimi zorunlu!'); return false; }
     if (country === 'IL') { showModal('Hata', 'Geçersiz ülke seçimi.'); return false; }
     if (!birthDate) { showModal('Hata', 'Doğum tarihi zorunlu!'); return false; }
     const age = calcAge(birthDate);
     if (age === null) { showModal('Hata', 'Geçerli bir doğum tarihi gir!'); return false; }
     if (age < 13) { showModal('Hata', 'Kayıt için en az 13 yaşında olmalısın.'); return false; }
-    const existingUser = usersDb[username];
-    if (existingUser?.firebaseUid) { showModal('Hata', 'Bu kullanıcı adı zaten alınmış!'); return false; }
+    if (usersDb[username]?.firebaseUid) { showModal('Hata', 'Bu kullanıcı adı zaten alınmış!'); return false; }
 
-    const baseUser = {
-      ...(existingUser || {}),
-      username, fullname: existingUser?.fullname || username, bio: existingUser?.bio || 'MSZ MEDYA üyesi.', email: existingUser?.email || null,
-      color: existingUser?.color || USER_COLORS[Math.floor(Math.random() * USER_COLORS.length)], avatarUrl: existingUser?.avatarUrl || null,
-      followers: existingUser?.followers || [], following: existingUser?.following || [], neonColor: existingUser?.neonColor || null, hasTik: existingUser?.hasTik || false, tikRengi: existingUser?.tikRengi || null, postCount: existingUser?.postCount || 0,
-      country, birthDate,
-      joinedAt: new Date().toISOString()
-    };
-
+    loggingIn = true;
+    let fbUser = null;
     try {
-      const email = username + '@mszmedya.local';
-      const cred = await createUserWithEmailAndPassword(auth, email, password);
-      const newUser = { ...baseUser, firebaseUid: cred.user.uid };
-      usersDb[username] = newUser;
-      await saveUsersToDB();
-      await saveUserToFirebase(newUser);
-      currentUser = newUser;
-      sessionStorage.setItem('sp_social_active_user', username);
+      fbUser = await fbRegister(username, password);
+      // Aynı isim başka bir hesaba (örn. Google) aitse kaydı geri al
+      const taken = await loadUserFromFirebase(username);
+      if (taken && taken.firebaseUid && taken.firebaseUid !== fbUser.uid) {
+        await fbDeleteCurrentUser();
+        showModal('Hata', 'Bu kullanıcı adı zaten alınmış!');
+        return false;
+      }
+      await finishLogin(fbUser, { country, birthDate, joinedAt: new Date().toISOString() });
       showToast('Kayıt başarılı!', 'success');
-      await launchMainApp();
     } catch (err) {
       console.error('Kayıt:', err);
       if (err.code === 'auth/email-already-in-use') showModal('Hata', 'Bu kullanıcı adı zaten alınmış!');
       else if (err.code === 'auth/weak-password') showModal('Hata', 'Şifre çok zayıf. En az 6 karakter.');
       else showModal('Kayıt Başarısız', err.message || err.code || 'Firebase hesabı oluşturulamadı.');
-    }
+    } finally { loggingIn = false; }
   } catch (outerErr) {
     console.error('handleRegister fatal:', outerErr);
+    loggingIn = false;
     showModal('Hata', 'Kayıt sırasında beklenmeyen hata.');
   }
   return false;
@@ -1425,50 +1316,29 @@ window.handleRegister = handleRegister;
 
 async function handleLogin(e) {
   if (e) { e.preventDefault(); e.stopPropagation(); }
+  if (loggingIn) return false;
   try {
     const username = ($('login-username')?.value || '').trim().toLowerCase();
     const password = $('login-password')?.value || '';
     const remember = $('remember-me')?.checked;
     if (!username || !password) { showModal('Hata', 'Kullanıcı adı ve şifre gir!'); return false; }
+    loggingIn = true;
     try {
-      const email = username + '@mszmedya.local';
-      await setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence);
-      const cred = await signInWithEmailAndPassword(auth, email, password);
-      let user = usersDb[username];
-      if (!user) {
-        const remoteUser = await loadUserFromFirebase(username);
-        user = {
-          ...(remoteUser || {}),
-          username, fullname: remoteUser?.fullname || username, bio: remoteUser?.bio || 'MSZ MEDYA üyesi.', email: remoteUser?.email || null, firebaseUid: cred.user.uid,
-          color: remoteUser?.color || USER_COLORS[Math.floor(Math.random()*USER_COLORS.length)], avatarUrl: remoteUser?.avatarUrl || null,
-          followers: remoteUser?.followers || [], following: remoteUser?.following || [], neonColor: remoteUser?.neonColor || null, hasTik: remoteUser?.hasTik || false, tikRengi: remoteUser?.tikRengi || null, postCount: remoteUser?.postCount || 0,
-          joinedAt: new Date().toISOString()
-        };
-        usersDb[username] = user;
-        await saveUsersToDB();
-      } else {
-        user.firebaseUid = cred.user.uid;
-        if (!user.followers) user.followers = [];
-        if (!user.following) user.following = [];
-        if (typeof user.postCount !== 'number') user.postCount = postsDb.filter(p => p.author?.username === username).length;
-        usersDb[username] = user;
-        await saveUsersToDB();
-      }
-      currentUser = user;
-      sessionStorage.setItem('sp_social_active_user', username);
+      const fbUser = await fbLogin(username, password, remember);
+      const user = await finishLogin(fbUser);
       if (remember) localStorage.setItem('sp_social_username', username);
       else localStorage.removeItem('sp_social_username');
       localStorage.removeItem('sp_social_password');
       showToast(`Hoş geldin, ${user.fullname}!`, 'info');
-      await launchMainApp();
     } catch (err) {
       console.error('Giriş:', err);
       if (err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
         showModal('Giriş Başarısız', 'Kullanıcı adı veya şifre hatalı.');
       } else showModal('Giriş Başarısız', err.message || err.code || 'Bilinmeyen hata');
-    }
+    } finally { loggingIn = false; }
   } catch (outerErr) {
     console.error('handleLogin fatal:', outerErr);
+    loggingIn = false;
     showModal('Hata', 'Giriş sırasında beklenmeyen hata.');
   }
   return false;
@@ -1476,49 +1346,31 @@ async function handleLogin(e) {
 window.handleLogin = handleLogin;
 
 async function signInWithGoogle() {
+  if (loggingIn) return;
+  loggingIn = true;
   try {
-    const result = await signInWithPopup(auth, googleProvider);
-    const fbUser = result.user;
-    const email = fbUser.email;
-    const username = email.split('@')[0].toLowerCase().replace(/[^a-z0-9_]/g, '_');
-    if (!usersDb[username]) {
-      const newUser = {
-        username, fullname: fbUser.displayName || username, bio: 'MSZ MEDYA üyesi.',
-        email, firebaseUid: fbUser.uid, avatarUrl: fbUser.photoURL || null,
-        color: USER_COLORS[Math.floor(Math.random()*USER_COLORS.length)],
-        followers: [], following: [], neonColor: null, hasTik: false, tikRengi: null, postCount: 0,
-        joinedAt: new Date().toISOString()
-      };
-      usersDb[username] = newUser;
-      await saveUsersToDB();
-    } else {
-      usersDb[username].firebaseUid = fbUser.uid;
-      usersDb[username].email = email;
-      if (fbUser.photoURL && !usersDb[username].avatarUrl) usersDb[username].avatarUrl = fbUser.photoURL;
-      await saveUsersToDB();
-    }
-    currentUser = usersDb[username];
-    await saveUserToFirebase(currentUser);
-    sessionStorage.setItem('sp_social_active_user', username);
-    showToast(`Hoş geldin, ${currentUser.fullname}!`, 'success');
-    launchMainApp();
+    const fbUser = await fbGoogleLogin();
+    const user = await finishLogin(fbUser);
+    showToast(`Hoş geldin, ${user.fullname}!`, 'success');
   } catch (err) {
     console.error('Google:', err);
-    if (err.code === 'auth/popup-closed-by-user') showToast('Giriş iptal edildi.', 'info');
+    if (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request') showToast('Giriş iptal edildi.', 'info');
     else showModal('Giriş Hatası', 'Google ile giriş yapılamadı: ' + (err.message || err.code));
-  }
+  } finally { loggingIn = false; }
 }
-function logout() {
+
+async function logout() {
   sessionStorage.removeItem('sp_social_active_user');
   if (presenceInterval) { clearInterval(presenceInterval); presenceInterval = null; }
   if (banCheckInterval) { clearInterval(banCheckInterval); banCheckInterval = null; }
   if (scheduleTimer) { clearInterval(scheduleTimer); scheduleTimer = null; }
   pendingScheduleAt = null;
-  if (mqttClient) { try { mqttClient.end(true); } catch(e){} mqttClient = null; }
+  mqttDisconnect();
   unsubscribeFromRTDBPosts();
   Object.keys(rtdbGroupChatUnsubs).forEach(gid => unsubscribeFromGroupChat(gid));
-  auth.signOut().catch(() => {});
-  currentUser = null; selectedDmUser = null; viewingPublicUsername = null;
+  currentUser = null; selectedDmUser = null; viewingPublicUsername = null; selectedGroupId = null;
+  appLaunched = false;
+  dmUnreadCounts = {}; notifications = []; notificationCount = 0;
   hideBanUI();
   $('main-app').classList.add('hidden');
   $('auth-screen').classList.remove('hidden');
@@ -1529,14 +1381,18 @@ function logout() {
   localStorage.removeItem('sp_social_password');
   if (savedU && lu) lu.value = savedU;
   showToast('Çıkış yapıldı.', 'info');
+  await fbSignOut();
 }
+
 async function launchMainApp() {
+  if (appLaunched) return; // çift başlatmayı engelle (çift MQTT / interval)
+  appLaunched = true;
   try {
     const authScreen = $('auth-screen');
     const mainApp = $('main-app');
     if (authScreen) authScreen.classList.add('hidden');
     if (mainApp) mainApp.classList.remove('hidden');
-    console.log('🚀 MSZ MEDYA v3.6!', currentUser?.username);
+    console.log('🚀 MSZ MEDYA v3.7!', currentUser?.username);
     loadAnimationSettings();
     updateUserUI();
     updateModUI();
@@ -1545,7 +1401,8 @@ async function launchMainApp() {
     try { await saveUserToFirebase(currentUser); } catch (e) {}
     try { subscribeToRTDBPosts(); } catch (e) {}
 
-    // UI render (Firebase yüklemesi bittikten sonra)
+    updateUserUI();
+    updateModUI();
     renderFeed();
     renderGames();
     renderDmUserList();
@@ -1562,9 +1419,8 @@ async function launchMainApp() {
     renderScheduledList();
     startScheduledChecker();
 
-    logSystem('Ana uygulama başlatıldı (v3.6)');
+    logSystem('Ana uygulama başlatıldı (v3.7)');
 
-    // Eski hesaplarda ülke / doğum tarihi yoksa zorunlu tamamlat
     if (currentUser && (!currentUser.country || !currentUser.birthDate)) {
       setTimeout(() => {
         showToast('Ülke ve doğum tarihi zorunlu. Lütfen profilini tamamla.', 'warning');
@@ -1590,7 +1446,7 @@ async function sendPasswordReset(e) {
   const email = $('forgot-email').value.trim();
   if (!email) { showModal('Hata', 'E-posta gir!'); return; }
   try {
-    await sendPasswordResetEmail(auth, email);
+    await fbSendPasswordReset(email);
     closeForgotPasswordModal();
     showToast('📧 Şifre sıfırlama linki gönderildi!', 'success');
   } catch (err) { showModal('Hata', 'Mail gönderilemedi: ' + (err.message || err.code)); }
@@ -1609,18 +1465,14 @@ async function changePassword(e) {
   if (newPass.length < 6) { showModal('Hata', 'Yeni şifre en az 6 karakter!'); return; }
   if (newPass !== confirmPass) { showModal('Hata', 'Şifreler eşleşmiyor!'); return; }
   try {
-    const fbUser = auth.currentUser;
-    if (!fbUser) { showModal('Hata', 'Şifre değiştirmek için Firebase oturumunuz açık olmalı.'); return; }
-    const credential = EmailAuthProvider.credential(fbUser.email, current);
-    await reauthenticateWithCredential(fbUser, credential);
-    await updatePassword(fbUser, newPass);
-    usersDb[currentUser.username] = currentUser;
-    await saveUsersToDB();
+    await fbChangePassword(current, newPass);
     localStorage.removeItem('sp_social_password');
     closeChangePasswordModal();
     showToast('✅ Şifre güncellendi!', 'success');
   } catch (err) {
     if (err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') showModal('Hata', 'Mevcut şifre yanlış!');
+    else if (err.code === 'app/no-password') showModal('Hata', 'Google ile giriş yaptığın için şifren yok.');
+    else if (err.code === 'app/no-session') showModal('Hata', 'Şifre değiştirmek için oturumun açık olmalı.');
     else showModal('Hata', 'Şifre değiştirilemedi: ' + (err.message || err.code));
   }
 }
@@ -1634,9 +1486,9 @@ function openDeleteAccountModal() {
   ['delete-password','delete-confirm-text'].forEach(id => { const el = $(id); if (el) el.value = ''; });
 }
 function closeDeleteAccountModal() { const m = $('delete-account-modal'); if (m) { m.classList.add('hidden'); m.style.display = 'none'; } }
-async function purgeUserData(deletedUsername) {
+async function purgeUserData(deletedUsername, fromRemote = false) {
   const userPosts = postsDb.filter(p => p.author?.username === deletedUsername);
-  for (const p of userPosts) await deletePostFromFirebase(p.id);
+  if (!fromRemote) for (const p of userPosts) await deletePostFromFirebase(p.id);
   postsDb = postsDb.filter(p => p.author?.username !== deletedUsername);
   commentsDb = commentsDb.filter(c => c.author?.username !== deletedUsername);
   dmsDb = dmsDb.filter(m => m.sender !== deletedUsername && m.recipient !== deletedUsername);
@@ -1656,7 +1508,7 @@ async function purgeUserData(deletedUsername) {
   }
   await savePostsToDB(); await saveCommentsToDB(); await saveMessagesToDB();
   await saveDmRequestsToDB(); await saveBannedUsersToDB(); await saveGroupsToDB(); await saveUsersToDB();
-  try { await remove(ref(rtdb, 'users/' + deletedUsername)); } catch(e) {}
+  if (!fromRemote) await removeUserFromFirebase(deletedUsername);
 }
 async function deleteAccount(e) {
   e.preventDefault();
@@ -1665,14 +1517,11 @@ async function deleteAccount(e) {
   if (confirmText !== 'hesabımı sil') { showModal('Hata', 'Onay için "hesabımı sil" yaz.'); return; }
   const deletedUsername = currentUser.username;
   try {
-    const fbUser = auth.currentUser;
-    if (fbUser) {
-      const credential = EmailAuthProvider.credential(fbUser.email, password);
-      await reauthenticateWithCredential(fbUser, credential);
-      await deleteUser(fbUser);
-    } else { showModal('Hata', 'Hesabı silmek için Firebase oturumunuz açık olmalı.'); return; }
-    if (mqttClient?.connected) mqttClient.publish(TOPICS.USERS, JSON.stringify({ type: 'DELETE_ACCOUNT', username: deletedUsername }));
+    // 1) kimliği doğrula  2) verileri sil (oturum hâlâ açıkken)  3) Auth hesabını sil
+    await fbReauthenticate(password);
+    mqttPublish(TOPICS.USERS, JSON.stringify({ type: 'DELETE_ACCOUNT', username: deletedUsername }));
     await purgeUserData(deletedUsername);
+    await fbDeleteCurrentUser();
     localStorage.removeItem('sp_social_username');
     localStorage.removeItem('sp_social_password');
     sessionStorage.removeItem('sp_social_active_user');
@@ -1680,14 +1529,15 @@ async function deleteAccount(e) {
     showToast('✅ Hesap silindi.', 'success');
     if (presenceInterval) clearInterval(presenceInterval);
     if (banCheckInterval) clearInterval(banCheckInterval);
-    if (mqttClient) { try { mqttClient.end(true); } catch(e){} mqttClient = null; }
+    mqttDisconnect();
     unsubscribeFromRTDBPosts();
-    currentUser = null;
+    currentUser = null; appLaunched = false;
     hideBanUI();
     $('main-app').classList.add('hidden');
     $('auth-screen').classList.remove('hidden');
   } catch (err) {
     if (err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') showModal('Hata', 'Şifre yanlış!');
+    else if (err.code === 'app/no-session') showModal('Hata', 'Hesabı silmek için oturumun açık olmalı.');
     else showModal('Hata', 'Hesap silinemedi: ' + (err.message || err.code));
   }
 }
@@ -1777,7 +1627,7 @@ async function createGroup(e) {
   closeCreateGroupModal();
   renderGroups();
   showToast('✅ Grup oluşturuldu!', 'success');
-  if (mqttClient?.connected) mqttClient.publish(TOPICS.GROUPS, JSON.stringify({ type: 'NEW_GROUP', group: newGroup }));
+  if (isMqttLive()) mqttPublish(TOPICS.GROUPS, JSON.stringify({ type: 'NEW_GROUP', group: newGroup }));
 }
 function renderGroups() {
   const container = $('groups-container');
@@ -1923,7 +1773,7 @@ async function sendGroupChatMessage() {
   renderGroupChatMessages();
   // Kaydet
   saveGroupChatMsgToFirebase(selectedGroupId, msg);
-  if (mqttClient?.connected) mqttClient.publish(TOPICS.GROUP_CHAT + selectedGroupId, JSON.stringify({ type: 'NEW_GROUP_MSG', message: msg }));
+  if (isMqttLive()) mqttPublish(TOPICS.GROUP_CHAT + selectedGroupId, JSON.stringify({ type: 'NEW_GROUP_MSG', message: msg }));
 }
 async function joinGroup() {
   if (!selectedGroupId) return;
@@ -1950,7 +1800,7 @@ async function joinGroup() {
     await saveGroupToFirebase(g);
     showToast('✅ Katıldın!', 'success');
     renderGroups(); openGroupDetail(selectedGroupId); updateUserUI();
-    if (mqttClient?.connected) mqttClient.publish(TOPICS.GROUPS, JSON.stringify({ type: 'GROUP_UPDATE', group: g }));
+    if (isMqttLive()) mqttPublish(TOPICS.GROUPS, JSON.stringify({ type: 'GROUP_UPDATE', group: g }));
   }
 }
 async function leaveGroup() {
@@ -1963,7 +1813,7 @@ async function leaveGroup() {
   await saveGroupToFirebase(g);
   showToast('Ayrıldın.', 'info');
   renderGroups(); closeGroupDetailModal(); updateUserUI();
-  if (mqttClient?.connected) mqttClient.publish(TOPICS.GROUPS, JSON.stringify({ type: 'GROUP_UPDATE', group: g }));
+  if (isMqttLive()) mqttPublish(TOPICS.GROUPS, JSON.stringify({ type: 'GROUP_UPDATE', group: g }));
 }
 async function deleteGroup(groupId) {
   const id = groupId || selectedGroupId;
@@ -1973,11 +1823,10 @@ async function deleteGroup(groupId) {
   if (!confirm(`"${g.name}" silinsin mi?`)) return;
   groupsDb = groupsDb.filter(x => x.id !== id);
   await saveGroupsToDB();
-  try { await remove(ref(rtdb, 'groups/' + id)); } catch(e) {}
-  try { await remove(ref(rtdb, 'group_chats/' + id)); } catch(e) {}
+  await removeGroupFromFirebase(id);
   showToast('✅ Silindi.', 'success');
   renderGroups(); closeGroupDetailModal();
-  if (mqttClient?.connected) mqttClient.publish(TOPICS.GROUPS, JSON.stringify({ type: 'DELETE_GROUP', groupId: id }));
+  if (isMqttLive()) mqttPublish(TOPICS.GROUPS, JSON.stringify({ type: 'DELETE_GROUP', groupId: id }));
 }
 
 // ============================================================
@@ -1995,30 +1844,29 @@ document.addEventListener('click', function (e) {
 function initNetworkConnection() {
   const statusText = $('status-text');
   logSystem('Sunucu bağlantısı kuruluyor...');
-  const clientId = 'sp_client_' + currentUser.username + '_' + Math.random().toString(16).substring(2,8);
-  try {
-    mqttClient = mqtt.connect(BROKER_URL, { clientId, clean:true, connectTimeout:10000, reconnectPeriod:3000, keepalive:60 });
-    mqttClient.on('connect', () => {
-      isMqttConnected = true;
-      logSystem('Bağlantı kuruldu.');
-      if (statusText) statusText.innerText = 'Canlı';
-      ['POSTS','LIKES','USERS','FOLLOWS','COMMENTS','GROUPS','DM_REQUESTS','MOD'].forEach(k => mqttClient.subscribe(TOPICS[k]));
-      mqttClient.subscribe(TOPICS.DM + currentUser.username);
+  const labels = { connected: 'Canlı', offline: 'Çevrimdışı', reconnecting: 'Yeniden bağlanıyor...', error: 'Hata' };
+  const topics = ['POSTS','LIKES','USERS','FOLLOWS','COMMENTS','GROUPS','DM_REQUESTS','MOD'].map(k => TOPICS[k]);
+  topics.push(TOPICS.DM + currentUser.username);
+  mqttConnect({
+    clientId: 'sp_client_' + currentUser.username + '_' + Math.random().toString(16).substring(2, 8),
+    topics,
+    onStatus: (state) => {
+      isMqttConnected = state === 'connected';
+      if (statusText) statusText.innerText = labels[state] || state;
+      if (state === 'connected') logSystem('Bağlantı kuruldu.');
+    },
+    onConnect: () => {
       publishPresence();
-      mqttClient.publish(TOPICS.USERS, JSON.stringify({ type: 'REQUEST_USERS', from: currentUser.username }));
+      mqttPublish(TOPICS.USERS, { type: 'REQUEST_USERS', from: currentUser.username });
       if (presenceInterval) clearInterval(presenceInterval);
       presenceInterval = setInterval(publishPresence, PRESENCE_INTERVAL_MS);
-    });
-    mqttClient.on('message', (topic, payload) => {
-      try { const data = JSON.parse(payload.toString()); handleIncomingNetworkData(topic, data); } catch(e) {}
-    });
-    mqttClient.on('error', () => { isMqttConnected = false; if (statusText) statusText.innerText = 'Hata'; });
-    mqttClient.on('offline', () => { isMqttConnected = false; if (statusText) statusText.innerText = 'Çevrimdışı'; });
-  } catch(e) {}
+    },
+    onMessage: (topic, data) => { handleIncomingNetworkData(topic, data); }
+  });
 }
 function publishPresence() {
-  if (!mqttClient?.connected || !currentUser) return;
-  mqttClient.publish(TOPICS.USERS, JSON.stringify({ type: 'PRESENCE', user: sanitizeUserObj(currentUser) }));
+  if (!isMqttLive() || !currentUser) return;
+  mqttPublish(TOPICS.USERS, { type: 'PRESENCE', user: sanitizeUserObj(currentUser) });
 }
 
 // ============================================================
@@ -2031,7 +1879,6 @@ async function handleIncomingNetworkData(topic, data) {
       postsDb.unshift(incoming);
       if (postsDb.length > MAX_POSTS) postsDb = postsDb.slice(0, MAX_POSTS);
       try { await savePostsToDB(); } catch(e) {}
-      try { await savePostToFirebase(incoming); } catch(e) {}
       if (incoming.author?.username && incoming.author.username !== currentUser.username) {
         ensureUserExists(incoming.author.username, incoming.author);
         await incrementPostCount(incoming.author.username, 1);
@@ -2049,12 +1896,14 @@ async function handleIncomingNetworkData(topic, data) {
   }
   if (topic === TOPICS.LIKES && data.type === 'TOGGLE_LIKE') {
     const target = postsDb.find(p => p.id === data.postId);
-    if (target) { target.likes = Array.isArray(data.likes) ? data.likes : []; await savePostsToDB(); try { await update(ref(rtdb, 'posts/' + data.postId), { likes: target.likes }); } catch(e){} }
+    if (target) { target.likes = Array.isArray(data.likes) ? data.likes : []; await savePostsToDB(); }
     renderFeed();
     return;
   }
   if (topic === TOPICS.USERS && data.type === 'PRESENCE') {
     const rxUser = data.user;
+    const rxName = String(rxUser?.username || '').toLowerCase();
+    if (rxName && isValidUsername(rxName)) rxUser.username = rxName; else return;
     if (rxUser.username !== currentUser.username) {
       const existing = usersDb[rxUser.username];
       usersDb[rxUser.username] = { ...(existing || {}), ...rxUser, followers: rxUser.followers || existing?.followers || [], following: rxUser.following || existing?.following || [], postCount: typeof rxUser.postCount === 'number' ? rxUser.postCount : (existing?.postCount || 0) };
@@ -2066,7 +1915,7 @@ async function handleIncomingNetworkData(topic, data) {
   if (topic === TOPICS.USERS && data.type === 'REQUEST_USERS') { if (data.from !== currentUser.username) publishPresence(); return; }
   if (topic === TOPICS.USERS && data.type === 'DELETE_ACCOUNT') {
     if (data.username === currentUser.username) return;
-    await purgeUserData(data.username);
+    await purgeUserData(data.username, true);
     renderFeed(); renderDmUserList(); renderUsersLeaderboard(); renderGroups();
     return;
   }
@@ -2364,7 +2213,7 @@ async function publishPostObject(newPost) {
   await savePostsToDB();
   await savePostToFirebase(newPost);
   await incrementPostCount(currentUser.username, 1);
-  if (mqttClient?.connected) mqttClient.publish(TOPICS.POSTS, JSON.stringify({ type: 'NEW_POST', post: newPost }));
+  if (isMqttLive()) mqttPublish(TOPICS.POSTS, JSON.stringify({ type: 'NEW_POST', post: newPost }));
   updateUserUI();
   publishPresence();
 }
@@ -2532,7 +2381,7 @@ async function submitComment(postId) {
   await saveCommentToFirebase(comment);
   input.value = '';
   renderComments(postId); renderFeed();
-  if (mqttClient?.connected) mqttClient.publish(TOPICS.COMMENTS, JSON.stringify({ type: 'NEW_COMMENT', comment }));
+  if (isMqttLive()) mqttPublish(TOPICS.COMMENTS, JSON.stringify({ type: 'NEW_COMMENT', comment }));
 }
 function renderComments(postId) {
   const container = $('comments-list-' + postId);
@@ -2546,7 +2395,7 @@ async function deleteComment(commentId, postId) {
   await saveCommentsToDB();
   const post = postsDb.find(p => p.id === postId);
   if (post?.comments) { post.comments = post.comments.filter(id => id !== commentId); await savePostsToDB(); }
-  try { await remove(ref(rtdb, `comments/${postId}/${commentId}`)); } catch(e) {}
+  await removeCommentFromFirebase(postId, commentId);
   renderComments(postId); renderFeed();
 }
 async function toggleLike(postId) {
@@ -2561,7 +2410,7 @@ async function toggleLike(postId) {
   await savePostToFirebase(post);
   renderFeed();
   if (activeTab === 'profile') renderProfileTab();
-  if (mqttClient?.connected) mqttClient.publish(TOPICS.LIKES, JSON.stringify({ type: 'TOGGLE_LIKE', postId, likes: post.likes }));
+  if (isMqttLive()) mqttPublish(TOPICS.LIKES, JSON.stringify({ type: 'TOGGLE_LIKE', postId, likes: post.likes }));
 }
 async function deletePost(postId) {
   const post = postsDb.find(p => p.id === postId);
@@ -2573,7 +2422,7 @@ async function deletePost(postId) {
   await deletePostData(postId, currentUser.username);
   renderFeed(); renderProfileTab(); updateUserUI(); publishPresence();
   showToast('Gönderi silindi.', 'info');
-  if (mqttClient?.connected) mqttClient.publish(TOPICS.POSTS, JSON.stringify({ type: 'DELETE_POST', postId }));
+  if (isMqttLive()) mqttPublish(TOPICS.POSTS, JSON.stringify({ type: 'DELETE_POST', postId }));
 }
 function renderPostMedia(post) {
   if (post.media && post.media.data) {
@@ -2935,8 +2784,8 @@ async function submitUserGame(e) {
   gamesDb.push(game);
   await saveGamesToDB();
   await saveGameToFirebase(game);
-  if (mqttClient?.connected) {
-    try { mqttClient.publish(TOPICS.GROUPS, JSON.stringify({ type: 'NEW_GAME', game: { ...game, files: undefined } })); } catch(_) {}
+  if (isMqttLive()) {
+    try { mqttPublish(TOPICS.GROUPS, JSON.stringify({ type: 'NEW_GAME', game: { ...game, files: undefined } })); } catch(_) {}
   }
   closeAddGameModal();
   gamesViewMode = 'all';
@@ -2994,7 +2843,7 @@ async function deleteUserGame(gameId) {
   if (!confirm('Bu oyunu silmek istiyor musun?')) return;
   gamesDb = gamesDb.filter(x => x.id !== gameId);
   await saveGamesToDB();
-  try { await remove(ref(rtdb, 'games/' + gameId)); } catch(_) {}
+  await removeGameFromFirebase(gameId);
   renderGames();
   showToast('Oyun silindi.', 'success');
 }
@@ -3086,20 +2935,6 @@ function toggleGameFullscreen() {
   } else document.exitFullscreen().catch(function() {});
 }
 
-async function saveGameToFirebase(game) {
-  try {
-    // don't store huge files twice if too big — store meta + files
-    const payload = { ...game };
-    await set(ref(rtdb, 'games/' + game.id), payload);
-  } catch (e) { console.error('game save fb', e); }
-}
-async function loadGamesFromFirebase() {
-  try {
-    const snap = await get(ref(rtdb, 'games'));
-    if (!snap.exists()) return [];
-    return Object.values(snap.val()).filter(g => g && g.id);
-  } catch (e) { return []; }
-}
 const saveGamesToDB = () => {
   try { return saveToDBAll('games', gamesDb); } catch (e) { return Promise.resolve(); }
 };
@@ -3159,7 +2994,7 @@ async function toggleFollowUser(targetUsername) {
   await saveUsersToDB();
   await saveUserToFirebase(target);
   await saveUserToFirebase(currentUser);
-  if (mqttClient?.connected) mqttClient.publish(TOPICS.FOLLOWS, JSON.stringify({ type: 'FOLLOW_UPDATE', targetUsername, followerUsername: currentUser.username, followers: target.followers, following: currentUser.following }));
+  if (isMqttLive()) mqttPublish(TOPICS.FOLLOWS, JSON.stringify({ type: 'FOLLOW_UPDATE', targetUsername, followerUsername: currentUser.username, followers: target.followers, following: currentUser.following }));
   renderUsersLeaderboard(); updateUserUI();
   if (viewingPublicUsername === targetUsername) renderPublicProfileModal(targetUsername);
 }
@@ -3265,7 +3100,7 @@ function sendFileAttachment(event) {
       saveMessagesToDB();
       saveDmToFirebase(msg);
       dmLastMessageTime[selectedDmUser] = Date.now();
-      if (mqttClient?.connected) mqttClient.publish(TOPICS.DM + selectedDmUser, JSON.stringify({ type: 'DIRECT_MESSAGE', message: msg }));
+      if (isMqttLive()) mqttPublish(TOPICS.DM + selectedDmUser, JSON.stringify({ type: 'DIRECT_MESSAGE', message: msg }));
       cancelReply(); renderChatMessages();
       showToast('📎 Gönderildi!', 'success');
     };
@@ -3331,7 +3166,7 @@ function stopAndSendMicRecording() {
       saveMessagesToDB();
       saveDmToFirebase(msg);
       dmLastMessageTime[selectedDmUser] = Date.now();
-      if (mqttClient?.connected) mqttClient.publish(TOPICS.DM + selectedDmUser, JSON.stringify({ type: 'DIRECT_MESSAGE', message: msg }));
+      if (isMqttLive()) mqttPublish(TOPICS.DM + selectedDmUser, JSON.stringify({ type: 'DIRECT_MESSAGE', message: msg }));
       cancelReply(); renderChatMessages();
       showToast('🎤 Sesli mesaj gönderildi!', 'success');
     };
@@ -3353,7 +3188,7 @@ async function sendDirectMessage(e) {
   await saveMessagesToDB();
   await saveDmToFirebase(msg);
   dmLastMessageTime[selectedDmUser] = Date.now();
-  if (mqttClient?.connected) mqttClient.publish(TOPICS.DM + selectedDmUser, JSON.stringify({ type: 'DIRECT_MESSAGE', message: msg }));
+  if (isMqttLive()) mqttPublish(TOPICS.DM + selectedDmUser, JSON.stringify({ type: 'DIRECT_MESSAGE', message: msg }));
   input.value = '';
   cancelReply(); renderChatMessages();
 }
@@ -3373,8 +3208,8 @@ async function deleteDmMessage(msgId) {
   if (!confirm('Bu mesajı silmek istediğine emin misin?')) return;
   dmsDb = dmsDb.filter(m => m.id !== msgId);
   await saveMessagesToDB();
-  try { const cid = getChatId(msg.sender, msg.recipient); await remove(ref(rtdb, `dms/${cid}/${msgId}`)); } catch(e) {}
-  if (mqttClient?.connected) mqttClient.publish(TOPICS.DM + msg.recipient, JSON.stringify({ type: 'DELETE_DM', messageId: msgId }));
+  await removeDmFromFirebase(msg);
+  if (isMqttLive()) mqttPublish(TOPICS.DM + msg.recipient, JSON.stringify({ type: 'DELETE_DM', messageId: msgId }));
   renderChatMessages();
   showToast('Mesaj silindi.', 'info');
 }
@@ -3703,19 +3538,6 @@ const LIBRARY_TAG_ICONS = {
 const saveCodesToDB = () => {
   try { return saveToDBAll('codes', codesDb); } catch (e) { return Promise.resolve(); }
 };
-async function saveCodeToFirebase(code) {
-  try { await set(ref(rtdb, 'codes/' + code.id), code); } catch (e) { console.error('code save fb', e); }
-}
-async function loadCodesFromFirebase() {
-  try {
-    const snap = await get(ref(rtdb, 'codes'));
-    if (!snap.exists()) return [];
-    return Object.values(snap.val()).filter(c => c && c.id);
-  } catch (e) { return []; }
-}
-async function removeCodeFromFirebase(id) {
-  try { await remove(ref(rtdb, 'codes/' + id)); } catch (e) {}
-}
 
 function libraryCodeScore(c) {
   const likes = Array.isArray(c.likes) ? c.likes.length : 0;
@@ -4047,7 +3869,7 @@ document.addEventListener('input', function(e) {
 // ============================================================
 
 // ============================================================
-// v3.6 — MSZ AI + BOOT + CANVAS + CODE POSTS
+// v3.7 — MSZ AI + BOOT + CANVAS + CODE POSTS
 // ============================================================
 
 // ---- BOOT SCREEN ----
@@ -4471,43 +4293,12 @@ window.addEventListener('DOMContentLoaded', async () => {
     const rm = $('remember-me');
     if (rm) rm.checked = true;
   }
-  // Kullanıcı oyunlarını Firebase'den çek
-  try {
-    const remoteGames = await loadGamesFromFirebase();
-    if (remoteGames.length) {
-      const map = new Map();
-      gamesDb.forEach(g => map.set(g.id, g));
-      remoteGames.forEach(g => map.set(g.id, g));
-      gamesDb = Array.from(map.values());
-      await saveGamesToDB();
-    }
-  } catch (e) { console.warn('games fb load', e); }
-
-  try {
-    const remoteCodes = await loadCodesFromFirebase();
-    if (remoteCodes.length) {
-      const map = new Map();
-      codesDb.forEach(c => map.set(c.id, c));
-      remoteCodes.forEach(c => map.set(c.id, c));
-      codesDb = Array.from(map.values());
-      await saveCodesToDB();
-    }
-  } catch (e) { console.warn('codes fb load', e); }
-
-  onAuthStateChanged(auth, async fbUser => {
-    if (!fbUser || currentUser) return;
-    const username = (fbUser.email || '').split('@')[0].toLowerCase();
-    if (!username) return;
-    let user = usersDb[username] || Object.values(usersDb).find(u => u.firebaseUid === fbUser.uid);
-    if (!user) user = ensureUserExists(username, { fullname: fbUser.displayName || username, avatarUrl: fbUser.photoURL || null });
-    user.firebaseUid = fbUser.uid;
-    if (!user.followers) user.followers = [];
-    if (!user.following) user.following = [];
-    if (typeof user.postCount !== 'number') user.postCount = postsDb.filter(p => p.author?.username === user.username).length;
-    usersDb[user.username] = user;
-    currentUser = user;
-    sessionStorage.setItem('sp_social_active_user', user.username);
-    await saveUsersToDB();
-    await launchMainApp();
+  // Oturum geri yükleme (sayfa yenilenince). Aynı akış: finishLogin → tek kullanıcı kaydı.
+  fbOnAuthChange(async (fbUser) => {
+    if (!fbUser || currentUser || loggingIn) return;
+    loggingIn = true;
+    try { await finishLogin(fbUser); }
+    catch (e) { console.error('Oturum geri yükleme hatası:', e); }
+    finally { loggingIn = false; }
   });
 });
