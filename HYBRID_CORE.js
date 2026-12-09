@@ -1,5 +1,5 @@
 // ============================================================
-// MSZ MEDYA v3.7 — HYBRID CORE (Firebase + MQTT)
+// MSZ MEDYA v3.8 — HYBRID CORE (Firebase + MQTT)
 // Firebase (Auth + Realtime DB) ve MQTT ile ilgili HER ŞEY burada.
 // script.js sadece buradaki fonksiyonları import edip kullanır.
 //
@@ -303,8 +303,8 @@ export async function fetchAllFromFirebase(username, postLimit = 100) {
 /** Postlar değişince cb(rawPostArray) çağrılır. Dönen fonksiyon aboneliği kapatır. */
 export function subscribePostsRealtime(cb) {
   return onValue(ref(rtdb, 'posts'), (snap) => {
-    if (!snap.exists()) return;
-    cb(Object.values(snap.val()).filter(Boolean));
+    // Boş düğümde de çağır: başka cihazda silinen postlar yerelden de kalksın
+    cb(snap.exists() ? Object.values(snap.val()).filter(Boolean) : []);
   }, (err) => console.warn('[core] posts dinleme hatası:', err));
 }
 /** Grup sohbeti: cb(sortedMessages) */
@@ -373,4 +373,4 @@ export function mqttDisconnect() {
   }
 }
 
-console.log('%c[MSZ] HYBRID CORE v3.7 yüklendi (Firebase + MQTT)', 'color:#06b6d4;font-weight:bold');
+console.log('%c[MSZ] HYBRID CORE v3.8 yüklendi (Firebase + MQTT)', 'color:#06b6d4;font-weight:bold');
