@@ -626,3 +626,19 @@ html[data-theme="light"] .dm-item:hover { background: rgba(15, 23, 42, .05); }
 html[data-theme="light"] .avatar-flag { border-color: #fff; background: #f1f5f9; }
 html[data-theme="light"] .notif-mod p { color: #78350f; }
 html[data-theme="light"] .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; }
+
+/* ============================================================
+   v3.8 — ARKA PLAN LOGOSU (favicon.png, düşük opaklık, sayfaya sığar)
+   ============================================================ */
+body { background-color: transparent !important; position: relative; }
+#auth-screen, #main-app { background-color: transparent !important; }
+body::before {
+  content: '';
+  position: fixed;
+  inset: 8%;
+  z-index: -1;
+  pointer-events: none;
+  background: url('favicon.png') center center / contain no-repeat;
+  opacity: 0.07;
+}
+html[data-theme="light"] body::before { opacity: 0.09; }
