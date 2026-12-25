@@ -1,5 +1,5 @@
 // ============================================================
-// MSZ MEDYA v3.8 — script.js
+// MSZ MEDYA v3.10 — script.js
 // Firebase + MQTT ile ilgili her şey HYBRID_CORE.js içindedir.
 // ============================================================
 import {
@@ -15,7 +15,7 @@ import {
   saveBanToFirebase, removeBanFromFirebase,
   saveGameToFirebase, removeGameFromFirebase,
   saveCodeToFirebase, removeCodeFromFirebase,
-  fetchAllFromFirebase, subscribePostsRealtime, subscribeGroupChatRealtime,
+  fetchAllFromFirebase, fetchDmsForPartners, subscribePostsRealtime, subscribeGroupChatRealtime,
   mqttConnect, mqttPublish, mqttDisconnect, isMqttLive
 } from "./HYBRID_CORE.js";
 
@@ -33,7 +33,7 @@ const OYUNLAR = [
 // ============================================================
 // KONFIG
 // ============================================================
-// v3.8: tik kodu istemciden kaldırıldı. Tikler yetkili tarafından Firebase üzerinden atanır.
+// v3.9: tik kodu istemciden kaldırıldı. Tikler yetkili tarafından Firebase üzerinden atanır.
 const tikRengi = "blue";
 
 const POST_COOLDOWN_MS = 180000;
@@ -240,6 +240,22 @@ let currentGroupTab = 'chat';
 // ============================================================
 function $(id) { return document.getElementById(id); }
 
+/** Modal / panel göster-gizle */
+function showEl(id) {
+  const el = typeof id === 'string' ? $(id) : id;
+  if (!el) return null;
+  el.classList.remove('hidden');
+  el.style.display = 'flex';
+  return el;
+}
+function hideEl(id) {
+  const el = typeof id === 'string' ? $(id) : id;
+  if (!el) return null;
+  el.classList.add('hidden');
+  el.style.display = 'none';
+  return el;
+}
+
 function escapeHtml(str) {
   if (!str) return '';
   return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
@@ -266,6 +282,12 @@ function logSystem(msg) {
 }
 
 function showToast(message, type = 'info') {
+  // Uyarı ve hatalar bildirim paneline de düşer
+  if (type === 'warning' || type === 'error') {
+    notifications.unshift({ id: 'notif_' + Date.now(), text: message, timestamp: new Date().toISOString(), read: false });
+    notificationCount = notifications.filter(n => !n.read).length;
+    updateNotificationBadge();
+  }
   const container = $('toast-container');
   if (!container) return;
   const toast = document.createElement('div');
@@ -313,6 +335,9 @@ function ensureUserExists(username, partialData = {}) {
     postCount: typeof partialData.postCount === 'number' ? partialData.postCount : 0,
     country: partialData.country || null,
     birthDate: partialData.birthDate || null,
+    privacy: partialData.privacy || 'public',
+    dmPolicy: partialData.dmPolicy || 'request',
+    links: partialData.links || [],
     joinedAt: partialData.joinedAt || new Date().toISOString()
   };
   usersDb[username] = fallback;
@@ -407,6 +432,9 @@ const saveUsersToDB = () => {
 const saveGroupsToDB = () => saveToDBAll('groups', groupsDb);
 const saveDmRequestsToDB = () => saveToDBAll('dm_requests', dmRequestsDb);
 const saveBannedUsersToDB = () => saveToDBAll('banned_users', bannedUsers);
+const saveGamesToDB = () => { try { return saveToDBAll('games', gamesDb); } catch (e) { return Promise.resolve(); } };
+const saveCodesToDB = () => { try { return saveToDBAll('codes', codesDb); } catch (e) { return Promise.resolve(); } };
+const saveScheduledToDB = () => { try { return saveToDBAll('scheduled', scheduledDb); } catch (e) { return Promise.resolve(); } };
 
 async function loadAllFromDB() {
   try {
@@ -442,7 +470,7 @@ function subscribeToRTDBPosts() {
         if (JSON.stringify(cur.likes) !== JSON.stringify(rp.likes)) { cur.likes = rp.likes; changed = true; }
       }
     });
-    // v3.8: başka cihazda silinen postlar yerelden de kalksın (yeni yayınlananlar 60 sn korunur)
+    // v3.9: başka cihazda silinen postlar yerelden de kalksın (yeni yayınlananlar 60 sn korunur)
     const remoteIds = new Set(rtdbPosts.map(p => p.id));
     const beforeLen = postsDb.length;
     postsDb = postsDb.filter(p => remoteIds.has(p.id) || (Date.now() - new Date(p.createdAt).getTime()) < 60000);
@@ -531,7 +559,17 @@ async function loadEverythingFromFirebase() {
     if (r.comments && r.comments.length > 0) commentsDb = mergeById(commentsDb, r.comments);
     if (r.groups && r.groups.length > 0) groupsDb = mergeById(groupsDb, r.groups);
     if (r.dmReqs && r.dmReqs.length > 0) dmRequestsDb = mergeById(dmRequestsDb, r.dmReqs);
-    if (r.dms && r.dms.length > 0) dmsDb = mergeById(dmsDb, r.dms);
+    {
+      // DM'ler sadece benim partnerlerimle olan sohbetlerden çekilir (kurallara uygun)
+      const me = currentUser?.username;
+      const partners = new Set();
+      dmRequestsDb.forEach(x => {
+        if (x.status === 'accepted' && (x.from === me || x.to === me)) partners.add(x.from === me ? x.to : x.from);
+      });
+      dmsDb.forEach(m => partners.add(m.sender === me ? m.recipient : m.sender));
+      const extra = await fetchDmsForPartners(me, [...partners]);
+      dmsDb = mergeById(dmsDb, extra);
+    }
     if (r.games && r.games.length > 0) gamesDb = mergeById(gamesDb, r.games);
     if (r.codes && r.codes.length > 0) codesDb = mergeById(codesDb, r.codes);
     // Ban listesi: Firebase kaynak of truth (kaldırılan banlar geri gelmesin)
@@ -638,7 +676,8 @@ function sanitizeUserObj(u) {
     username: u.username, fullname: u.fullname, bio: u.bio, color: u.color, avatarUrl: u.avatarUrl,
     followers: u.followers || [], following: u.following || [],
     neonColor: u.neonColor || null, hasTik: u.hasTik || false, tikRengi: u.tikRengi || null,
-    postCount: typeof u.postCount === 'number' ? u.postCount : postsDb.filter(p => p.author && p.author.username === u.username).length
+    postCount: typeof u.postCount === 'number' ? u.postCount : postsDb.filter(p => p.author && p.author.username === u.username).length,
+    privacy: u.privacy || 'public', dmPolicy: u.dmPolicy || 'request', links: u.links || []
   };
 }
 
@@ -719,10 +758,7 @@ function openBanWarningModal(ban) {
   $('ban-warning-timer').innerText = getBanRemaining(ban);
   modal.classList.remove('hidden'); modal.style.display = 'flex';
 }
-function closeBanWarningModal() {
-  const m = $('ban-warning-modal');
-  if (m) { m.classList.add('hidden'); m.style.display = 'none'; }
-}
+function closeBanWarningModal() { hideEl('ban-warning-modal'); }
 function updateBanRestrictions() {
   const banned = isBanned();
   const postInput = $('post-input');
@@ -829,11 +865,7 @@ function openModDeletePostModal(postId) {
   const m = $('mod-delete-post-modal');
   if (m) { m.classList.remove('hidden'); m.style.display = 'flex'; }
 }
-function closeModDeletePostModal() {
-  const m = $('mod-delete-post-modal');
-  if (m) { m.classList.add('hidden'); m.style.display = 'none'; }
-  modDeletePostTarget = null;
-}
+function closeModDeletePostModal() { hideEl('mod-delete-post-modal'); modDeletePostTarget = null; }
 async function confirmModDeletePost() {
   if (!modDeletePostTarget || !hasModPermission()) return;
   const reason = $('mod-delete-post-reason').value.trim();
@@ -875,7 +907,7 @@ function showLinkWarning(url) {
   const modal = document.createElement('div');
   modal.id = 'link-warning-modal';
   modal.className = 'fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[110] flex items-center justify-center p-4';
-  modal.innerHTML = `<div class="bg-slate-900 border border-amber-500/40 rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4 mx-4"><div class="flex items-center gap-3"><div class="w-12 h-12 rounded-full bg-amber-500/10 flex items-center justify-center shrink-0"><i class="fa-solid fa-triangle-exclamation text-amber-400 text-xl"></i></div><h3 class="text-lg font-bold text-amber-400">Güvenlik Uyarısı</h3></div><p class="text-sm text-slate-300">Bu linkin nereden geldiği belirsiz. <strong class="text-white">Sorumluluk platformumuzda değildir</strong>.</p><div class="bg-slate-950 rounded-xl p-3 border border-slate-800"><p class="text-xs text-blue-400 font-mono break-all">${escapeHtml(url)}</p></div><div class="flex justify-end gap-2 pt-2"><button onclick="document.getElementById('link-warning-modal').remove()" class="px-4 py-2 bg-slate-800 text-slate-300 text-xs font-medium rounded-xl">Hayır</button><button id="link-warning-confirm" class="px-4 py-2 bg-amber-500 text-white text-xs font-medium rounded-xl">Evet, Aç</button></div></div>`;
+  modal.innerHTML = `<div class="bg-slate-900 border border-amber-500/40 rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4 mx-4"><div class="flex items-center gap-3"><div class="w-12 h-12 rounded-full bg-amber-500/10 flex items-center justify-center shrink-0"><i class="fa-solid fa-triangle-exclamation text-amber-400 text-xl"></i></div><h3 class="text-lg font-bold text-amber-400">Güvenlik Uyarısı</h3></div><p class="text-sm text-slate-300">Bu link belirsiz! <strong class="text-white">Sorumluluk platformumuzda değil!</strong> Yine de açacak mısın?</p><div class="bg-slate-950 rounded-xl p-3 border border-slate-800"><p class="text-xs text-blue-400 font-mono break-all">${escapeHtml(url)}</p></div><div class="flex justify-end gap-2 pt-2"><button onclick="document.getElementById('link-warning-modal').remove()" class="px-4 py-2 bg-slate-800 text-slate-300 text-xs font-medium rounded-xl">Hayır</button><button id="link-warning-confirm" class="px-4 py-2 bg-amber-500 text-white text-xs font-medium rounded-xl">Evet, Aç</button></div></div>`;
   document.body.appendChild(modal);
   modal.querySelector('#link-warning-confirm').addEventListener('click', () => {
     window.open(url, '_blank', 'noopener,noreferrer');
@@ -903,7 +935,7 @@ function renderText(text) {
   if (censored === '****') return '****';
   let out = escapeHtml(censored);
   out = convertMentions(out);
-  out = convertLinks(out);
+  out = mszLinkTags(convertLinks(out));
   return out;
 }
 
@@ -1045,8 +1077,20 @@ function renderRewardSelector() {
 // ============================================================
 // DM İSTEK
 // ============================================================
+/** Gizli hesapların gönderileri sadece takipçilere görünür */
+function canSeePosts(username) {
+  const u = usersDb[username];
+  if (!u || (u.privacy || 'public') !== 'private') return true;
+  if (username === currentUser?.username) return true;
+  return (u.followers || []).includes(currentUser?.username);
+}
+
 function canMessageUser(targetUsername) {
+  if (mszIsBlocked(typeof arguments[0] === "string" ? arguments[0] : arguments[0]?.username)) return false;
   if (!currentUser || targetUsername === currentUser.username) return false;
+  const tPol = usersDb[targetUsername]?.dmPolicy || 'request';
+  if (tPol === 'everyone') return true;
+  if (tPol === 'followers' && (usersDb[targetUsername]?.followers || []).includes(currentUser.username)) return true;
   const existingDM = dmsDb.some(m => (m.sender === currentUser.username && m.recipient === targetUsername) || (m.sender === targetUsername && m.recipient === currentUser.username));
   if (existingDM) return true;
   return dmRequestsDb.some(r => r.status === 'accepted' && ((r.from === currentUser.username && r.to === targetUsername) || (r.from === targetUsername && r.to === currentUser.username)));
@@ -1065,14 +1109,14 @@ function sendDmRequest(targetUsername) {
   if (!currentUser || !targetUsername) return;
   if (isBanned()) { showToast('🚫 Banlıyken istek gönderemezsin.', 'warning'); return; }
   if (targetUsername === currentUser.username) { showToast('Kendine istek gönderemezsin.', 'warning'); return; }
+  const tPol = usersDb[targetUsername]?.dmPolicy || 'request';
+  if (tPol === 'followers' && !(usersDb[targetUsername]?.followers || []).includes(currentUser.username)) {
+    showToast('Bu kullanıcıya sadece takipçileri mesaj atabilir.', 'warning');
+    return;
+  }
   if (canMessageUser(targetUsername)) {
     showToast('Zaten mesajlaşabiliyorsunuz.', 'info');
     selectChatUser(targetUsername);
-    return;
-  }
-  const pendingFromMe = dmRequestsDb.find(r => r.from === currentUser.username && r.to === targetUsername && r.status === 'pending');
-  if (pendingFromMe) {
-    showToast('Zaten bekleyen istek var.', 'info');
     return;
   }
   const pendingToMe = dmRequestsDb.find(r => r.from === targetUsername && r.to === currentUser.username && r.status === 'pending');
@@ -1143,10 +1187,7 @@ function openDmRequestModal(requestId) {
   const m = $('dm-request-modal');
   if (m) { m.classList.remove('hidden'); m.style.display = 'flex'; }
 }
-function closeDmRequestModal() {
-  const m = $('dm-request-modal');
-  if (m) { m.classList.add('hidden'); m.style.display = 'none'; }
-}
+function closeDmRequestModal() { hideEl('dm-request-modal'); }
 
 // DM isteklerini inbox'a render et
 function renderDmRequestsInbox() {
@@ -1259,6 +1300,9 @@ async function finishLogin(fbUser, extra = {}) {
     neonColor: base.neonColor || null,
     hasTik: !!base.hasTik,
     tikRengi: base.tikRengi || null,
+    privacy: base.privacy || 'public',
+    dmPolicy: base.dmPolicy || 'request',
+    links: Array.isArray(base.links) ? base.links : [],
     postCount: typeof base.postCount === 'number' ? base.postCount : postsDb.filter(p => p.author?.username === username).length,
     joinedAt: base.joinedAt || new Date().toISOString()
   };
@@ -1397,7 +1441,7 @@ async function launchMainApp() {
     const mainApp = $('main-app');
     if (authScreen) authScreen.classList.add('hidden');
     if (mainApp) mainApp.classList.remove('hidden');
-    console.log('🚀 MSZ MEDYA v3.8!', currentUser?.username);
+    console.log('🚀 MSZ MEDYA v3.10!', currentUser?.username);
     loadAnimationSettings();
     updateUserUI();
     updateModUI();
@@ -1425,7 +1469,7 @@ async function launchMainApp() {
     renderScheduledList();
     startScheduledChecker();
 
-    logSystem('Ana uygulama başlatıldı (v3.8)');
+    logSystem('Ana uygulama başlatıldı (v3.10)');
 
     if (currentUser && (!currentUser.country || !currentUser.birthDate)) {
       setTimeout(() => {
@@ -1445,8 +1489,8 @@ async function launchMainApp() {
 // ============================================================
 // PASSWORD
 // ============================================================
-function openForgotPasswordModal() { const m = $('forgot-password-modal'); if (m) { m.classList.remove('hidden'); m.style.display = 'flex'; } const el = $('forgot-email'); if (el) el.value = ''; }
-function closeForgotPasswordModal() { const m = $('forgot-password-modal'); if (m) { m.classList.add('hidden'); m.style.display = 'none'; } }
+function openForgotPasswordModal() { showEl('forgot-password-modal'); const el = $('forgot-email'); if (el) el.value = ''; }
+function closeForgotPasswordModal() { hideEl('forgot-password-modal'); }
 async function sendPasswordReset(e) {
   e.preventDefault();
   const email = $('forgot-email').value.trim();
@@ -1462,7 +1506,7 @@ function openChangePasswordModal() {
   if (m) { m.classList.remove('hidden'); m.style.display = 'flex'; }
   ['current-password','new-password','new-password-confirm'].forEach(id => { const el = $(id); if (el) el.value = ''; });
 }
-function closeChangePasswordModal() { const m = $('change-password-modal'); if (m) { m.classList.add('hidden'); m.style.display = 'none'; } }
+function closeChangePasswordModal() { hideEl('change-password-modal'); }
 async function changePassword(e) {
   e.preventDefault();
   const current = $('current-password').value;
@@ -1491,7 +1535,7 @@ function openDeleteAccountModal() {
   if (m) { m.classList.remove('hidden'); m.style.display = 'flex'; }
   ['delete-password','delete-confirm-text'].forEach(id => { const el = $(id); if (el) el.value = ''; });
 }
-function closeDeleteAccountModal() { const m = $('delete-account-modal'); if (m) { m.classList.add('hidden'); m.style.display = 'none'; } }
+function closeDeleteAccountModal() { hideEl('delete-account-modal'); }
 async function purgeUserData(deletedUsername, fromRemote = false) {
   const userPosts = postsDb.filter(p => p.author?.username === deletedUsername);
   if (!fromRemote) for (const p of userPosts) await deletePostFromFirebase(p.id);
@@ -1569,7 +1613,7 @@ function openFollowersModal(username) {
   const m = $('followers-modal');
   if (m) { m.classList.remove('hidden'); m.style.display = 'flex'; }
 }
-function closeFollowersModal() { const m = $('followers-modal'); if (m) { m.classList.add('hidden'); m.style.display = 'none'; } followersModalTarget = null; }
+function closeFollowersModal() { hideEl('followers-modal'); followersModalTarget = null; }
 function openFollowingModal(username) {
   followingModalTarget = username;
   const user = usersDb[username];
@@ -1579,7 +1623,7 @@ function openFollowingModal(username) {
   const m = $('following-modal');
   if (m) { m.classList.remove('hidden'); m.style.display = 'flex'; }
 }
-function closeFollowingModal() { const m = $('following-modal'); if (m) { m.classList.add('hidden'); m.style.display = 'none'; } followingModalTarget = null; }
+function closeFollowingModal() { hideEl('following-modal'); followingModalTarget = null; }
 function openFollowersModalFromPublic() { if (viewingPublicUsername) openFollowersModal(viewingPublicUsername); }
 function openFollowingModalFromPublic() { if (viewingPublicUsername) openFollowingModal(viewingPublicUsername); }
 
@@ -1609,7 +1653,7 @@ function openCreateGroupModal() {
   const t = $('group-type'); if (t) t.value = 'public';
   const p = $('group-photo'); if (p) p.value = '';
 }
-function closeCreateGroupModal() { const m = $('create-group-modal'); if (m) { m.classList.add('hidden'); m.style.display = 'none'; } }
+function closeCreateGroupModal() { hideEl('create-group-modal'); }
 async function createGroup(e) {
   e.preventDefault();
   if (isBanned()) { showToast('🚫 Banlıyken grup oluşturamazsın.', 'warning'); return; }
@@ -1878,7 +1922,7 @@ function publishPresence() {
 // ============================================================
 // MQTT HANDLER
 // ============================================================
-// v3.8: MQTT herkese açık → mod işlemlerini Firebase'deki kayıtla doğrula
+// v3.9: MQTT herkese açık → mod işlemlerini Firebase'deki kayıtla doğrula
 async function isRealMod(username) {
   if (!username) return false;
   const u = await loadUserFromFirebase(String(username));
@@ -1886,6 +1930,7 @@ async function isRealMod(username) {
 }
 
 async function handleIncomingNetworkData(topic, data) {
+  if (data?.type === 'DIRECT_MESSAGE' && mszIsBlocked(data.message?.sender)) return;
   if (topic === TOPICS.POSTS && data.type === 'NEW_POST') {
     const incoming = normalizePost(data.post);
     if (incoming && !postsDb.some(p => p.id === incoming.id)) {
@@ -1940,6 +1985,7 @@ async function handleIncomingNetworkData(topic, data) {
     if (data.targetUsername === currentUser.username) { currentUser.followers = data.followers; updateUserUI(); }
     renderUsersLeaderboard();
     if (viewingPublicUsername) renderPublicProfileModal(viewingPublicUsername);
+    renderFeed();
     return;
   }
   if (topic === TOPICS.DM + currentUser.username && data.type === 'DIRECT_MESSAGE') {
@@ -2112,7 +2158,7 @@ function openNotificationModal() {
     return `<div class="bg-slate-950 rounded-xl p-3 border border-slate-800"><p class="text-xs text-slate-200">${escapeHtml(n.text)}</p><span class="text-[9px] text-slate-500 font-mono">${formatTimeAgo(n.timestamp)}</span></div>`;
   }).join('');
 }
-function closeNotificationModal() { const m = $('notification-modal'); if (m) { m.classList.add('hidden'); m.style.display = 'none'; } }
+function closeNotificationModal() { hideEl('notification-modal'); }
 function clearAllNotifications() { notifications = []; notificationCount = 0; updateNotificationBadge(); closeNotificationModal(); }
 
 // ============================================================
@@ -2207,7 +2253,6 @@ function updateUserUI() {
 // ============================================================
 // GÖNDERİ (anlık + planlı)
 // ============================================================
-const saveScheduledToDB = () => { try { return saveToDBAll('scheduled', scheduledDb); } catch (e) { return Promise.resolve(); } };
 function pad2(n) { return String(n).padStart(2, '0'); }
 function toLocalInputValue(ms) {
   const d = new Date(ms);
@@ -2230,6 +2275,7 @@ function makePostObject(text, media, codeFiles) {
     media: media ? { type: media.type, data: media.data, name: media.name } : null,
     codeFiles: codeFiles && codeFiles.length ? codeFiles.map(f => ({ name: f.name, content: f.content })) : null,
     createdAt: new Date().toISOString(),
+    poll: mszPollValue(),
     likes: [], comments: [],
     author: makeAuthorObj()
   };
@@ -2239,6 +2285,7 @@ function clearComposer() {
   if (input) { input.value = ''; input.style.height = 'auto'; }
   pendingPostMedia = null; renderPostMediaPreview();
   pendingCodeFiles = []; renderPostCodePreview();
+  document.querySelectorAll('.msz-opt').forEach(i => i.value = '');
   const cc = $('char-counter'); if (cc) cc.innerText = '0 / 280';
 }
 async function publishPostObject(newPost) {
@@ -2306,10 +2353,7 @@ function openScheduleModal() {
   const m = $('schedule-modal');
   if (m) { m.classList.remove('hidden'); m.style.display = 'flex'; }
 }
-function closeScheduleModal() {
-  const m = $('schedule-modal');
-  if (m) { m.classList.add('hidden'); m.style.display = 'none'; }
-}
+function closeScheduleModal() { hideEl('schedule-modal'); }
 function setSchedule(ms) {
   pendingScheduleAt = ms || null;
   const chip = $('schedule-chip'), btn = $('schedule-btn'), sub = $('submit-post-btn');
@@ -2495,11 +2539,11 @@ function createPostCard(post) {
       ${canDelete ? `<button onclick="${modDelete ? `openModDeletePostModal('${post.id}')` : `deletePost('${post.id}')`}" class="p-1.5 ${modDelete ? 'hover:bg-amber-500/10 text-amber-500' : 'hover:bg-red-500/10 text-slate-500 hover:text-red-400'} rounded-lg text-xs transition shrink-0"><i class="fa-solid fa-trash-can"></i></button>` : ''}
     </div>
     ${post.text ? `<p class="text-xs sm:text-sm text-slate-200 leading-relaxed whitespace-pre-line break-words">${renderText(post.text)}</p>` : ''}
-    ${renderPostMedia(post)}
+    ${renderPostMedia(post)}${mszPoll(post)}
      ${renderCodePostBlock(post)}
     <div class="flex items-center gap-4 sm:gap-6 pt-2 border-t border-slate-800 text-[11px] text-slate-400 flex-wrap">
       <button onclick="toggleLike('${post.id}')" class="flex items-center gap-1.5 hover:text-red-400 transition ${isLiked ? 'text-red-500 font-bold' : ''}"><i class="${isLiked ? 'fa-solid' : 'fa-regular'} fa-heart"></i> <span>${post.likes.length}</span></button>
-      <button onclick="toggleComments('${post.id}')" class="flex items-center gap-1.5 hover:text-blue-400 transition"><i class="fa-regular fa-comment"></i> <span>${commentCount}</span></button>
+      ${mszActions(post)}<button onclick="toggleComments('${post.id}')" class="flex items-center gap-1.5 hover:text-blue-400 transition"><i class="fa-regular fa-comment"></i> <span>${commentCount}</span></button>
     </div>
     <div id="comments-container-${post.id}" class="hidden space-y-2 pt-2 border-t border-slate-800" style="display:none;">
       <div id="comments-list-${post.id}" class="space-y-2 max-h-48 overflow-y-auto custom-scrollbar"></div>
@@ -2513,9 +2557,12 @@ function createPostCard(post) {
 function renderFeed() {
   const container = $('posts-container');
   if (!container) return;
+  mszBar();
   try {
     postsDb = postsDb.map(normalizePost).filter(Boolean);
-    const sorted = [...postsDb].sort((a,b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const sorted = [...postsDb]
+      .filter(p => canSeePosts(p.author?.username) && mszMatch(p))
+      .sort((a,b) => new Date(b.createdAt) - new Date(a.createdAt));
     const feedCount = $('post-feed-count');
     if (feedCount) feedCount.innerText = `${sorted.length} Gönderi`;
     if (sorted.length === 0) {
@@ -2772,10 +2819,7 @@ function openAddGameModal() {
     });
   }
 }
-function closeAddGameModal() {
-  const m = $('add-game-modal');
-  if (m) { m.classList.add('hidden'); m.style.display = 'none'; }
-}
+function closeAddGameModal() { hideEl('add-game-modal'); }
 
 async function submitUserGame(e) {
   e.preventDefault();
@@ -2971,10 +3015,6 @@ function toggleGameFullscreen() {
   } else document.exitFullscreen().catch(function() {});
 }
 
-const saveGamesToDB = () => {
-  try { return saveToDBAll('games', gamesDb); } catch (e) { return Promise.resolve(); }
-};
-
 // ============================================================
 // LEADERBOARD
 // ============================================================
@@ -3031,7 +3071,7 @@ async function toggleFollowUser(targetUsername) {
   await saveUserToFirebase(target);
   await saveUserToFirebase(currentUser);
   if (isMqttLive()) mqttPublish(TOPICS.FOLLOWS, JSON.stringify({ type: 'FOLLOW_UPDATE', targetUsername, followerUsername: currentUser.username, followers: target.followers, following: currentUser.following }));
-  renderUsersLeaderboard(); updateUserUI();
+  renderUsersLeaderboard(); updateUserUI(); renderFeed();
   if (viewingPublicUsername === targetUsername) renderPublicProfileModal(targetUsername);
 }
 
@@ -3056,7 +3096,7 @@ function renderDmSearchResults() {
       if (pendingToMe) {
         actionBtn = `<button onclick="event.stopPropagation(); openDmRequestModal('${pendingToMe.id}')" class="px-2 py-1 bg-amber-600 text-white text-[10px] font-bold rounded-lg">İncele</button>`;
       } else {
-        actionBtn = `<span class="text-[10px] text-amber-400 font-semibold">Bekliyor</span>`;
+        actionBtn = `<span class="text-[10px] text-amber-400 font-semibold mr-1">Bekliyor</span><button onclick="event.stopPropagation(); sendDmRequest('${u.username}')" class="px-2 py-1 bg-indigo-600 text-white text-[10px] font-bold rounded-lg">Tekrar İstek</button>`;
       }
     } else {
       actionBtn = `<button onclick="event.stopPropagation(); sendDmRequest('${u.username}')" class="px-2 py-1 bg-indigo-600 text-white text-[10px] font-bold rounded-lg">${status === 'rejected' ? 'Tekrar İstek' : 'İstek'}</button>`;
@@ -3279,6 +3319,7 @@ function renderChatMessages() {
     }
     return `<div class="flex flex-col ${isMe ? 'items-end' : 'items-start'}"><div class="max-w-[85%] rounded-2xl px-3 py-2 text-xs ${isMe ? 'bg-blue-600 text-white rounded-br-none' : 'bg-slate-800 text-slate-200 rounded-bl-none'} shadow break-words">${content}</div><div class="flex items-center gap-1 mt-0.5 px-1"><span class="text-[9px] text-slate-500 font-mono">${time}</span><button onclick="startReply('${m.id}')" class="text-[9px] text-slate-500 hover:text-blue-400 p-0.5"><i class="fa-solid fa-reply"></i></button>${isMe ? `<button onclick="deleteDmMessage('${m.id}')" class="text-[9px] text-slate-500 hover:text-red-400 p-0.5"><i class="fa-solid fa-trash-can"></i></button>` : ''}</div></div>`;
   }).join('');
+  mszDmStatus();
   const box = $('chat-messages-box');
   if (box) box.scrollTop = box.scrollHeight;
 }
@@ -3353,6 +3394,12 @@ function renderPublicProfileModal(username) {
     pubMeta.innerHTML = parts.length ? parts.join('<span class="text-slate-600">·</span>') : '';
   }
   $('pub-profile-bio').innerText = u.bio || 'Biyografi yok.';
+  const lb = $('pub-profile-links');
+  if (lb) lb.innerHTML = (u.links || []).map(l => {
+    const href = l.startsWith('http') ? l : 'https://' + l;
+    const trusted = isTrustedUrl(href);
+    return `<a href="javascript:void(0)" onclick="openSafeLink('${href.replace(/'/g, "\\'")}')" class="profile-link">${escapeHtml(l)}${trusted ? '' : ' <i class="fa-solid fa-shield-halved"></i>'}</a>`;
+  }).join('');
   const followers = u.followers || [], following = u.following || [];
   const userPosts = postsDb.filter(p => p.author?.username === username).sort((a,b) => new Date(b.createdAt) - new Date(a.createdAt));
   const totalPostCount = getTotalPostCount(username);
@@ -3363,7 +3410,9 @@ function renderPublicProfileModal(username) {
   const followBtn = $('pub-profile-follow-btn');
   if (followBtn) { followBtn.innerText = isFollowing ? 'Takiptesin' : 'Takip Et'; followBtn.className = isFollowing ? 'flex-1 px-4 py-2 bg-slate-800 text-slate-300 text-sm font-semibold rounded-xl border border-slate-700 transition' : 'flex-1 px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-xl shadow transition'; }
   const postsList = $('pub-profile-posts-list');
-  if (userPosts.length === 0) {
+  if (!canSeePosts(username)) {
+    postsList.innerHTML = `<div class="p-6 text-center text-sm text-slate-500 bg-slate-950 rounded-xl"><i class="fa-solid fa-lock text-slate-600 mb-2 text-xl"></i><br>Bu hesap gönderilerini sadece takipçilerine gösteriyor.</div>`;
+  } else if (userPosts.length === 0) {
     if (totalPostCount > 0) postsList.innerHTML = `<div class="p-6 text-center text-sm text-slate-500 bg-slate-950 rounded-xl"><i class="fa-solid fa-lock text-slate-600 mb-2 text-xl"></i><br>Bu kullanıcının <strong class="text-blue-400">${totalPostCount}</strong> gönderisi arşivde.</div>`;
     else postsList.innerHTML = `<div class="p-6 text-center text-sm text-slate-500 bg-slate-950 rounded-xl">Gönderi yok.</div>`;
   } else postsList.innerHTML = userPosts.map(p => createPostCard(p)).join('');
@@ -3383,12 +3432,15 @@ function openEditProfileModal() {
   }
   const birthInput = $('edit-birthdate');
   if (birthInput) birthInput.value = currentUser.birthDate || '';
+  const priv = $('edit-privacy'); if (priv) priv.value = currentUser.privacy || 'public';
+  const dmp = $('edit-dm-policy'); if (dmp) dmp.value = currentUser.dmPolicy || 'request';
+  const lk = $('edit-links'); if (lk) lk.value = (currentUser.links || []).join('\n');
   $('edit-avatar-preview').innerHTML = renderAvatar(currentUser, "w-16 h-16 text-xl");
   tempAvatarBase64 = null;
   const m = $('edit-profile-modal');
   if (m) { m.classList.remove('hidden'); m.style.display = 'flex'; }
 }
-function closeEditProfileModal() { tempAvatarBase64 = null; const m = $('edit-profile-modal'); if (m) { m.classList.add('hidden'); m.style.display = 'none'; } }
+function closeEditProfileModal() { tempAvatarBase64 = null; hideEl('edit-profile-modal'); }
 function handleAvatarSelect(e) {
   const file = e.target.files[0];
   if (!file) return;
@@ -3430,6 +3482,9 @@ async function saveProfileChanges(e) {
   currentUser.bio = newBio;
   currentUser.country = newCountry;
   currentUser.birthDate = newBirthDate;
+  currentUser.privacy = $('edit-privacy')?.value || 'public';
+  currentUser.dmPolicy = $('edit-dm-policy')?.value || 'request';
+  currentUser.links = ($('edit-links')?.value || '').split('\n').map(s => s.trim()).filter(Boolean).slice(0, 5);
   if (tempAvatarBase64) currentUser.avatarUrl = tempAvatarBase64;
   usersDb[currentUser.username] = currentUser;
   await saveUsersToDB();
@@ -3458,16 +3513,16 @@ async function saveProfileChanges(e) {
 // ============================================================
 // TİK
 // ============================================================
-function openTikModal() { const m = $('tik-terms-modal'); if (m) { m.classList.remove('hidden'); m.style.display = 'flex'; } }
-function closeTikTermsModal() { const m = $('tik-terms-modal'); if (m) { m.classList.add('hidden'); m.style.display = 'none'; } }
+function openTikModal() { showEl('tik-terms-modal'); }
+function closeTikTermsModal() { hideEl('tik-terms-modal'); }
 function closeTikTermsAndContinue() {
   const tm = $('tik-terms-modal'); if (tm) { tm.classList.add('hidden'); tm.style.display = 'none'; }
   const m = $('tik-modal'); if (m) { m.classList.remove('hidden'); m.style.display = 'flex'; }
   const i = $('tik-input'); if (i) i.value = '';
   const s = $('tik-sonuc'); if (s) s.innerText = '';
 }
-function closeTikModal() { const m = $('tik-modal'); if (m) { m.classList.add('hidden'); m.style.display = 'none'; } }
-function closeTikGoster() { const m = $('tik-goster'); if (m) { m.classList.add('hidden'); m.style.display = 'none'; } }
+function closeTikModal() { hideEl('tik-modal'); }
+function closeTikGoster() { hideEl('tik-goster'); }
 async function tikKontrolEt() {
   const result = $('tik-sonuc');
   if (result) { result.style.color = '#fbbf24'; result.innerText = 'Tik kodu sistemi kapalı. Tikler yetkili tarafından atanır.'; }
@@ -3477,6 +3532,7 @@ async function tikKontrolEt() {
 // MOD PANEL
 // ============================================================
 function renderModPanel() {
+  mszModReports();
   if (!hasModPermission()) return;
   renderModBannedList();
   renderModUserSearch();
@@ -3522,7 +3578,7 @@ function openModBanModal(username) {
   const m = $('mod-ban-modal');
   if (m) { m.classList.remove('hidden'); m.style.display = 'flex'; }
 }
-function closeModBanModal() { const m = $('mod-ban-modal'); if (m) { m.classList.add('hidden'); m.style.display = 'none'; } modBanTarget = null; }
+function closeModBanModal() { hideEl('mod-ban-modal'); modBanTarget = null; }
 async function confirmModBan() {
   if (!modBanTarget || !hasModPermission()) return;
   const hours = parseInt($('mod-ban-hours').value) || 1;
@@ -3551,10 +3607,6 @@ const LIBRARY_TAG_ICONS = {
   'bash':'💻','git':'🌿','docker':'🐳','node.js':'🟢','api':'🔌',
   'algoritma':'🧮','veri-yapısı':'📊','regex':'🔍','ui':'🎭',
   'animasyon':'✨','performans':'⚡','güvenlik':'🛡️','test':'🧪','utility':'🧰'
-};
-
-const saveCodesToDB = () => {
-  try { return saveToDBAll('codes', codesDb); } catch (e) { return Promise.resolve(); }
 };
 
 function libraryCodeScore(c) {
@@ -3797,10 +3849,7 @@ function openLibraryAddModal() {
   const m = $('library-add-modal');
   if (m) { m.classList.remove('hidden'); m.style.display = 'flex'; }
 }
-function closeLibraryAddModal() {
-  const m = $('library-add-modal');
-  if (m) { m.classList.add('hidden'); m.style.display = 'none'; }
-}
+function closeLibraryAddModal() { hideEl('library-add-modal'); librarySelectedTags = new Set(); }
 function renderLibraryTagPicker() {
   const picker = $('lib-tag-picker');
   if (!picker) return;
@@ -3887,7 +3936,7 @@ document.addEventListener('input', function(e) {
 // ============================================================
 
 // ============================================================
-// v3.8 — MSZ AI + BOOT + CANVAS + CODE POSTS
+// v3.9 — MSZ AI + BOOT + CANVAS + CODE POSTS
 // ============================================================
 
 // ---- BOOT SCREEN ----
@@ -4323,7 +4372,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 
 
 // ============================================================
-// v3.8 — TEMA + KOMUT PALETİ (Ctrl+K)
+// v3.9 — TEMA + KOMUT PALETİ (Ctrl+K)
 // ============================================================
 function applyTheme(t) {
   if (t === 'light') document.documentElement.setAttribute('data-theme', 'light');
@@ -4412,3 +4461,140 @@ document.addEventListener('keydown', e => {
 });
 applyTheme(localStorage.getItem('msz_theme') === 'light' ? 'light' : 'dark');
 Object.assign(window, { toggleTheme, openCommandPalette, closeCommandPalette });
+
+// Bildirim paneli dışına tıklayınca kapansın
+document.addEventListener('click', (e) => {
+  const m = $('notification-modal');
+  if (!m || m.classList.contains('hidden')) return;
+  if (e.target.closest('#notification-modal > div')) return;
+  if (e.target.closest('[aria-label="Bildirimler"]')) return;
+  closeNotificationModal();
+});
+
+// ============================================================
+// v3.9 — ŞİKAYET, ENGEL, HASHTAG, YER İMİ, ANKET, YAZIYOR/GÖRÜLDÜ
+// ============================================================
+import { mszSet, mszDel, mszWatch } from "./HYBRID_CORE.js";
+var mszFilter = null, mszVotes = {}, mszReports = {}, mszStarted = null, mszChat = null, mszUnsub = null, mszPeer = {}, mszTyped = 0, mszTimer = null;
+var TAG_RE = /(^|\s)#([\p{L}\p{N}_]{2,30})/gu;
+function mszList(k) { try { return JSON.parse(localStorage.getItem('msz_' + k + '_' + currentUser.username)) || []; } catch (e) { return []; } }
+function mszToggle(k, v) {
+  const l = mszList(k), n = l.includes(v) ? l.filter(x => x !== v) : [...l, v];
+  try { localStorage.setItem('msz_' + k + '_' + currentUser.username, JSON.stringify(n)); } catch (e) {}
+  return n.includes(v);
+}
+function mszIsBlocked(u) { return !!currentUser && mszList('blocked').includes(u); }
+function mszTags(t) { return [...new Set([...String(t || '').matchAll(TAG_RE)].map(m => m[2].toLocaleLowerCase('tr')))]; }
+function mszLinkTags(h) { return h.replace(TAG_RE, (m, s, t) => `${s}<span class="text-blue-400 cursor-pointer hover:underline" onclick="event.stopPropagation();mszSetFilter('#${t.toLocaleLowerCase('tr')}')">#${t}</span>`); }
+function mszSetFilter(f) { mszFilter = f; switchTab('feed'); renderFeed(); }
+function mszMatch(p) {
+  const u = p.author?.username;
+  if (mszIsBlocked(u)) return false;
+  if (mszFilter === 'saved') return mszList('saved').includes(p.id);
+  return !mszFilter || mszTags(p.text).includes(mszFilter.slice(1));
+}
+function mszTop(posts) {
+  const c = {};
+  posts.filter(p => canSeePosts(p.author?.username) && !mszIsBlocked(p.author?.username)).forEach(p => mszTags(p.text).forEach(t => c[t] = (c[t] || 0) + 1));
+  return Object.entries(c).sort((a, b) => b[1] - a[1]);
+}
+function mszBar() {
+  const box = $('posts-container'); if (!box || !currentUser) return;
+  mszStart();
+  let bar = $('msz-bar');
+  if (!bar) { bar = document.createElement('div'); bar.id = 'msz-bar'; box.before(bar); }
+  const today = new Date().toDateString();
+  const day = mszTop(postsDb.filter(p => new Date(p.createdAt).toDateString() === today))[0];
+  const chip = (f, label) => `<button onclick="mszSetFilter(${f ? `'${f}'` : 'null'})" class="px-2.5 py-1 rounded-full text-[11px] ${mszFilter === f ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300'}">${label}</button>`;
+  const blocked = mszList('blocked');
+  bar.innerHTML = `<div class="bg-slate-900 border border-slate-800 rounded-xl p-3 mb-3 space-y-2">
+    <div class="flex flex-wrap gap-1.5">${chip(null, 'Tümü')}${chip('saved', '🔖 Kaydedilenler')}</div>
+    ${day ? `<div class="text-xs text-slate-400">🔥 Günün hashtagi: ${chip('#' + day[0], `#${day[0]} · ${day[1]}`)}</div>` : ''}
+    <div class="text-xs text-slate-400">📈 En çok kullanılanlar</div>
+    <div class="flex flex-wrap gap-1.5">${mszTop(postsDb).slice(0, 8).map(([t, n]) => chip('#' + t, `#${t} · ${n}`)).join('') || '<span class="text-[11px] text-slate-500">Henüz hashtag yok.</span>'}</div>
+    ${blocked.length ? `<div class="text-[11px] text-slate-500">Engellenenler: ${blocked.map(u => `<button onclick="mszBlock('${escapeHtml(u)}')" class="underline mr-2">@${escapeHtml(u)} (kaldır)</button>`).join('')}</div>` : ''}
+  </div>`;
+}
+function mszActions(p) {
+  const u = escapeHtml(p.author.username), saved = mszList('saved').includes(p.id);
+  return `<button onclick="mszSave('${p.id}')" title="Kaydet" class="${saved ? 'text-amber-400' : ''}"><i class="fa-${saved ? 'solid' : 'regular'} fa-bookmark"></i></button>` +
+    (p.author.username === currentUser.username ? '' : `<button onclick="mszReport('${p.id}')" title="Şikayet et"><i class="fa-regular fa-flag"></i></button><button onclick="mszBlock('${u}')" title="Engelle"><i class="fa-solid fa-ban"></i></button>`);
+}
+function mszSave(id) { showToast(mszToggle('saved', id) ? '🔖 Kaydedildi.' : 'Kayıt kaldırıldı.', 'info'); renderFeed(); }
+function mszBlock(u) {
+  if (!mszIsBlocked(u) && !confirm('@' + u + ' engellensin mi?')) return;
+  const on = mszToggle('blocked', u);
+  if (on && selectedDmUser === u) { selectedDmUser = null; renderChatMessages(); }
+  showToast(on ? 'Engellendi.' : 'Engel kaldırıldı.', 'info'); renderFeed();
+}
+async function mszReport(id) {
+  if (!confirm('Bu gönderi şikayet edilsin mi?')) return;
+  const ok = await mszSet(`reports/${id}/${currentUser.username}`, { at: Date.now() });
+  showToast(ok ? '🚩 Şikayet moderatörlere iletildi.' : 'Şikayet gönderilemedi.', ok ? 'success' : 'error');
+}
+function mszModReports() {
+  const anchor = $('mod-banned-list'); if (!anchor || !hasModPermission()) return;
+  let el = $('msz-reports');
+  if (!el) { el = document.createElement('div'); el.id = 'msz-reports'; el.className = 'space-y-2 mb-3'; anchor.parentElement.before(el); }
+  el.innerHTML = '<div class="text-xs font-bold text-white">🚩 Şikayetler</div>' + (Object.entries(mszReports).map(([id, r]) => {
+    const p = postsDb.find(x => x.id === id); if (!p) return '';
+    return `<div class="bg-slate-800 rounded-lg p-2 text-xs text-slate-300 break-words">@${escapeHtml(p.author.username)}: ${escapeHtml(p.text || '(medya)')}<div class="mt-1">${Object.keys(r).length} şikayet · <button class="text-red-400" onclick="openModDeletePostModal('${id}')">Sil</button> · <button onclick="mszDismiss('${id}')">Yoksay</button></div></div>`;
+  }).join('') || '<div class="text-[11px] text-slate-500">Şikayet yok.</div>');
+}
+function mszDismiss(id) { mszDel('reports/' + id); }
+function mszPollInputs() {
+  if ($('msz-poll') || !$('post-media-preview')) return;
+  const d = document.createElement('details'); d.id = 'msz-poll'; d.className = 'mt-2 text-xs text-slate-400';
+  d.innerHTML = '<summary class="cursor-pointer">📊 Anket ekle (soruyu yukarıya yaz)</summary>' + [1, 2, 3, 4].map(i => `<input maxlength="40" placeholder="Seçenek ${i}" class="msz-opt w-full mt-1 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-white">`).join('');
+  $('post-media-preview').after(d);
+}
+function mszPollValue() {
+  const o = [...document.querySelectorAll('.msz-opt')].map(i => censorText(i.value.trim())).filter(Boolean);
+  return o.length >= 2 ? { options: o } : null;
+}
+function mszPoll(p) {
+  if (!p.poll?.options) return '';
+  const v = mszVotes[p.id] || {}, total = Object.keys(v).length, mine = v[currentUser.username];
+  return '<div class="space-y-1.5">' + p.poll.options.map((o, i) => {
+    const pct = total ? Math.round(Object.values(v).filter(x => x === i).length * 100 / total) : 0;
+    return `<button onclick="mszVote('${p.id}',${i})" class="w-full relative overflow-hidden text-left text-xs rounded-lg border ${mine === i ? 'border-blue-500' : 'border-slate-700'} px-3 py-2 text-slate-200"><span class="absolute inset-y-0 left-0 bg-blue-600/25" style="width:${pct}%"></span><span class="relative flex justify-between gap-2"><span>${escapeHtml(o)}</span><span>${pct}%</span></span></button>`;
+  }).join('') + `<div class="text-[10px] text-slate-500">${total} oy</div></div>`;
+}
+async function mszVote(id, i) {
+  if (isBanned()) return;
+  if (!await mszSet(`pollVotes/${id}/${currentUser.username}`, i)) showToast('Oy kaydedilemedi.', 'error');
+}
+function mszStart() {
+  mszPollInputs();
+  if (mszStarted === currentUser.username) return;
+  mszStarted = currentUser.username;
+  mszWatch('pollVotes', v => { mszVotes = v; renderFeed(); });
+  if (hasModPermission()) mszWatch('reports', v => { mszReports = v; mszModReports(); });
+}
+function mszChatId() { return [currentUser.username, selectedDmUser].sort().join('_'); }
+function mszDmStatus() {
+  if (!selectedDmUser) return;
+  const id = mszChatId(), peer = selectedDmUser;
+  if (mszChat !== id) {
+    mszUnsub?.(); mszChat = id; mszPeer = {};
+    mszUnsub = mszWatch('dmstate/' + id, v => { mszPeer = v[peer] || {}; if (selectedDmUser === peer) renderChatMessages(); });
+  }
+  const mine = dmsDb.filter(m => m.sender === currentUser.username && m.recipient === peer);
+  const theirs = dmsDb.filter(m => m.sender === peer && m.recipient === currentUser.username);
+  const last = l => Math.max(0, ...l.map(m => new Date(m.timestamp).getTime() || 0));
+  if (activeTab === 'messages' && !document.hidden && last(theirs) > (mszList('seen_' + peer)[0] || 0)) {
+    try { localStorage.setItem('msz_seen_' + peer + '_' + currentUser.username, JSON.stringify([last(theirs)])); } catch (e) {}
+    mszSet(`dmstate/${id}/${currentUser.username}/seen`, last(theirs));
+  }
+  const inner = $('chat-messages-inner'), typing = Date.now() - (mszPeer.typing || 0) < 4000;
+  const note = typing ? 'yazıyor…' : (mine.length && last(mine) > last(theirs) && mszPeer.seen >= last(mine) ? '✓✓ Görüldü' : '');
+  if (note && inner) inner.insertAdjacentHTML('beforeend', `<div class="text-[10px] text-slate-400 ${typing ? '' : 'text-right'}">${note}</div>`);
+  clearTimeout(mszTimer);
+  if (typing) mszTimer = setTimeout(renderChatMessages, 4100);
+}
+document.addEventListener('input', e => {
+  if (e.target.id !== 'dm-input-text' || !selectedDmUser || Date.now() - mszTyped < 2000) return;
+  mszTyped = Date.now();
+  mszSet(`dmstate/${mszChatId()}/${currentUser.username}/typing`, mszTyped);
+});
+Object.assign(window, { mszSetFilter, mszSave, mszBlock, mszReport, mszDismiss, mszVote });
