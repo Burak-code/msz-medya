@@ -1,5 +1,5 @@
 // ============================================================
-// MSZ MEDYA v3.8 — HYBRID CORE (Firebase + MQTT)
+// MSZ MEDYA v3.10 — HYBRID CORE (Firebase + MQTT)
 // Firebase (Auth + Realtime DB) ve MQTT ile ilgili HER ŞEY burada.
 // script.js sadece buradaki fonksiyonları import edip kullanır.
 //
@@ -7,6 +7,8 @@
 //  • MQTT      = anlık bildirim / canlı yayın
 //  • uids/{uid} = Firebase hesabı → kullanıcı adı eşlemesi
 //    (çık-gir yapınca aynı hesabın ikinci kez açılmasını engeller)
+//  • Realtime DB kuralları database.rules.json dosyasındadır
+//    (Firebase konsolunda Rules sekmesine yapıştırılır).
 // ============================================================
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-app.js";
 import {
@@ -183,6 +185,9 @@ export async function saveUserToFirebase(user) {
     hasTik: !!user.hasTik,
     tikRengi: user.tikRengi || null,
     postCount: typeof user.postCount === 'number' ? user.postCount : 0,
+    privacy: user.privacy || 'public',
+    dmPolicy: user.dmPolicy || 'request',
+    links: Array.isArray(user.links) ? user.links : [],
     country: user.country || null,
     birthDate: user.birthDate || null,
     firebaseUid: user.firebaseUid || null,
@@ -215,6 +220,21 @@ function getChatId(a, b) { return [a, b].sort().join('_'); }
 export const saveDmToFirebase = (msg) => put(`dms/${getChatId(msg.sender, msg.recipient)}/${msg.id}`, msg, 'dm');
 export const removeDmFromFirebase = (msg) => del(`dms/${getChatId(msg.sender, msg.recipient)}/${msg.id}`);
 export const saveDmRequestToFirebase = (req) => put('dm_requests/' + req.id, req, 'dm isteği');
+
+/** Sadece verilen partnerlerle olan sohbetleri çeker (kurallara uygun, tüm dms okunmaz) */
+export async function fetchDmsForPartners(username, partners) {
+  const out = [];
+  for (const p of partners) {
+    if (!p || p === username) continue;
+    const chatId = [username, p].sort().join('_');
+    try {
+      const s = await get(ref(rtdb, 'dms/' + chatId));
+      out.push(...listFrom(s));
+    } catch (e) {}
+  }
+  out.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+  return out.slice(0, 300);
+}
 
 // ============================================================
 // FIREBASE VERİ: GRUP / GRUP SOHBETİ
@@ -253,7 +273,7 @@ export async function fetchAllFromFirebase(username, postLimit = 100) {
     try { return await fn(); }
     catch (e) { console.warn('[core] ' + label + ' yüklenemedi:', e); return null; }
   };
-  const [users, posts, comments, groups, bans, dmReqs, dms, games, codes] = await Promise.all([
+  const [users, posts, comments, groups, bans, dmReqs, games, codes] = await Promise.all([
     safe(async () => { const s = await get(ref(rtdb, 'users')); return s.exists() ? s.val() : {}; }, 'users'),
     safe(async () => {
       const s = await get(ref(rtdb, 'posts'));
@@ -273,28 +293,11 @@ export async function fetchAllFromFirebase(username, postLimit = 100) {
     safe(async () => listFrom(await get(ref(rtdb, 'groups'))), 'groups'),
     safe(async () => listFrom(await get(ref(rtdb, 'bans'))), 'bans'),
     safe(async () => listFrom(await get(ref(rtdb, 'dm_requests'))), 'dm_requests'),
-    safe(async () => {
-      if (!username) return [];
-      const s = await get(ref(rtdb, 'dms'));
-      const out = [];
-      if (s.exists()) {
-        const data = s.val();
-        for (const chatId in data) {
-          if (!chatId.includes(username)) continue; // hızlı ön eleme
-          for (const mid in data[chatId]) {
-            const m = data[chatId][mid];
-            // kesin kontrol: "ali" ile "ali2" karışmasın
-            if (m && (m.sender === username || m.recipient === username)) out.push(m);
-          }
-        }
-      }
-      out.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-      return out.slice(0, 300);
-    }, 'dms'),
     safe(async () => listFrom(await get(ref(rtdb, 'games'))).filter(g => g.id), 'games'),
     safe(async () => listFrom(await get(ref(rtdb, 'codes'))).filter(c => c.id), 'codes')
   ]);
-  return { users, posts, comments, groups, bans, dmReqs, dms, games, codes };
+  // dms: kurallar tüm düğümü okumayı engeller; script.js fetchDmsForPartners ile yükler
+  return { users, posts, comments, groups, bans, dmReqs, dms: [], games, codes };
 }
 
 // ============================================================
@@ -373,4 +376,9 @@ export function mqttDisconnect() {
   }
 }
 
-console.log('%c[MSZ] HYBRID CORE v3.8 yüklendi (Firebase + MQTT)', 'color:#06b6d4;font-weight:bold');
+console.log('%c[MSZ] HYBRID CORE v3.10 yüklendi (Firebase + MQTT)', 'color:#06b6d4;font-weight:bold');
+
+// v3.9: şikayet / anket / yazıyor-görüldü
+export const mszSet = (p, v) => put(p, v, p);
+export const mszDel = (p) => del(p);
+export const mszWatch = (p, cb) => onValue(ref(rtdb, p), s => cb(s.val() || {}), e => console.warn('[core] ' + p + ' okunamadı (kurallar?)', e));
