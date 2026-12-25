@@ -1086,6 +1086,7 @@ function canSeePosts(username) {
 }
 
 function canMessageUser(targetUsername) {
+  if (mszBlockedBy[targetUsername]) return false;
   if (mszIsBlocked(typeof arguments[0] === "string" ? arguments[0] : arguments[0]?.username)) return false;
   if (!currentUser || targetUsername === currentUser.username) return false;
   const tPol = usersDb[targetUsername]?.dmPolicy || 'request';
@@ -1193,7 +1194,7 @@ function closeDmRequestModal() { hideEl('dm-request-modal'); }
 function renderDmRequestsInbox() {
   const container = $('dm-requests-inbox');
   if (!container) return;
-  const pending = dmRequestsDb.filter(r => r.status === 'pending' && r.to === currentUser.username);
+  const pending = dmRequestsDb.filter(r => r.status === 'pending' && r.to === currentUser.username && !mszIsBlocked(r.from));
   if (pending.length === 0) { container.classList.add('hidden'); container.style.display = 'none'; container.innerHTML = ''; return; }
   container.classList.remove('hidden'); container.style.display = 'block';
   container.innerHTML = `<div class="text-[10px] font-bold text-amber-400 px-1 mb-1">📩 İSTEKLER (${pending.length})</div>` + pending.map(r => {
@@ -1780,7 +1781,7 @@ async function loadGroupChatForCurrent() {
 function renderGroupChatMessages() {
   const container = $('group-chat-messages');
   if (!container || !selectedGroupId) return;
-  const msgs = groupChatsDb[selectedGroupId] || [];
+  const msgs = (groupChatsDb[selectedGroupId] || []).filter(m => !mszIsBlocked(m.sender));
   if (msgs.length === 0) {
     container.innerHTML = `<div class="text-center text-slate-500 text-xs py-8">Henüz mesaj yok. İlk mesajı sen yaz!</div>`;
     return;
@@ -2088,7 +2089,8 @@ async function handleIncomingNetworkData(topic, data) {
     if (!(await isRealMod(data.by))) return;
     await removeUserTik(data.username);
     if (data.username === currentUser.username) { showToast('🚫 Tikiniz kaldırıldı!', 'error'); updateUserUI(); updateModUI(); renderGroups(); }
-    renderFeed(); renderUsersLeaderboard();
+    mszRefresh();
+  if (viewingPublicUsername === u) renderPublicProfileModal(u);
     return;
   }
   if (topic === TOPICS.MOD && data.type === 'MOD_DELETE_POST') {
@@ -2116,6 +2118,7 @@ function addModNotification(text, meta) {
   showToast('🛡️ ' + text.replace(/\n/g, ' | '), 'mod');
 }
 function addNotification(text) {
+  if (currentUser && mszList('blocked').some(u => new RegExp('@' + u + '(?![a-z0-9_])').test(text))) return;
   notifications.unshift({ id: 'notif_' + Date.now(), text, timestamp: new Date().toISOString(), read: false });
   notificationCount = notifications.filter(n => !n.read).length;
   updateNotificationBadge();
@@ -2466,7 +2469,7 @@ async function submitComment(postId) {
 function renderComments(postId) {
   const container = $('comments-list-' + postId);
   if (!container) return;
-  const postComments = commentsDb.filter(c => c.postId === postId);
+  const postComments = commentsDb.filter(c => c.postId === postId && !mszIsBlocked(c.author?.username));
   if (postComments.length === 0) { container.innerHTML = `<div class="text-xs text-slate-500 text-center py-2">Henüz yorum yok.</div>`; return; }
   container.innerHTML = postComments.map(c => `<div class="flex items-start gap-2 p-2 bg-slate-950 rounded-xl"><div class="w-6 h-6 shrink-0">${renderAvatar(c.author, "w-6 h-6 text-[10px]")}</div><div class="flex-1 min-w-0"><div class="flex items-center gap-1.5 flex-wrap"><span class="font-bold text-[10px] text-white">${escapeHtml(c.author.fullname)}${showTikBadge(c.author)}</span><span class="text-[9px] text-slate-500">@${escapeHtml(c.author.username)}</span><span class="text-[9px] text-slate-600">${formatTimeAgo(c.createdAt)}</span></div><p class="text-xs text-slate-300 break-words">${renderText(c.text)}</p></div>${(c.author.username === currentUser.username || hasModPermission()) ? `<button onclick="deleteComment('${c.id}','${postId}')" class="text-slate-600 hover:text-red-400 text-xs p-1 shrink-0"><i class="fa-solid fa-times"></i></button>` : ''}</div>`).join('');
 }
@@ -2522,7 +2525,7 @@ function createPostCard(post) {
   const isOwner = post.author.username === currentUser.username;
   const author = ensureUserExists(post.author.username, post.author);
   if (!author) return '';
-  const commentCount = commentsDb.filter(c => c.postId === post.id).length;
+  const commentCount = commentsDb.filter(c => c.postId === post.id && !mszIsBlocked(c.author?.username)).length;
   const groupEmoji = getGroupEmojiForUser(author.username);
   const authorDisplay = getUserDisplayName(author);
   const canDelete = isOwner || hasModPermission();
@@ -2674,7 +2677,7 @@ function buildGameSrcdoc(game) {
 }
 
 function getDisplayGames() {
-  let list = (gamesDb || []).filter(g => g.status === 'approved');
+  let list = (gamesDb || []).filter(g => g.status === 'approved' && !mszIsBlocked(g.author));
   // Official seed games (read-only, always shown)
   const official = (typeof OYUNLAR !== 'undefined' ? OYUNLAR : []).map(o => ({
     id: 'official_' + o.id,
@@ -3043,7 +3046,7 @@ function renderUsersLeaderboard() {
       rank = `<span class="w-8 h-8 rounded-lg bg-purple-500/20 text-purple-300 font-extrabold text-sm flex items-center justify-center shrink-0">🥉</span>`;
       cardClass = 'leaderboard-purple bg-slate-900 rounded-xl p-3 flex items-center justify-between gap-2 shadow-sm';
     }
-    return `<div class="${cardClass}"><div class="flex items-center gap-2 overflow-hidden min-w-0 flex-1">${rank}<div class="w-9 h-9 shrink-0 cursor-pointer" onclick="openPublicProfileModal('${escapeHtml(u.username)}')">${renderAvatar(u, "w-9 h-9 text-xs")}</div><div class="overflow-hidden cursor-pointer min-w-0" onclick="openPublicProfileModal('${escapeHtml(u.username)}')"><div class="flex items-center gap-1.5 flex-wrap"><h4 class="font-bold text-xs text-white truncate">${groupEmoji}${getUserDisplayName(u)}</h4>${isMe ? `<span class="text-[8px] bg-blue-500/10 text-blue-400 px-1.5 py-0.5 rounded font-semibold">Sen</span>` : ''}</div><p class="text-[10px] text-slate-500 truncate">@${escapeHtml(u.username)} • ${followerCount} Takipçi</p></div></div><div class="shrink-0">${!isMe ? `<button onclick="toggleFollowUser('${escapeHtml(u.username)}')" class="px-2 sm:px-3 py-1.5 text-[10px] font-semibold rounded-lg transition ${isFollowing ? 'bg-slate-800 text-slate-300' : 'bg-blue-600 hover:bg-blue-500 text-white shadow-sm'}">${isFollowing ? 'Takiptesin' : 'Takip Et'}</button>` : `<button onclick="switchTab('profile')" class="px-2 py-1.5 bg-slate-800 text-slate-300 text-[10px] font-semibold rounded-lg">Profilim</button>`}</div></div>`;
+    return `<div class="${cardClass}"><div class="flex items-center gap-2 overflow-hidden min-w-0 flex-1">${rank}<div class="w-9 h-9 shrink-0 cursor-pointer" onclick="openPublicProfileModal('${escapeHtml(u.username)}')">${renderAvatar(u, "w-9 h-9 text-xs")}</div><div class="overflow-hidden cursor-pointer min-w-0" onclick="openPublicProfileModal('${escapeHtml(u.username)}')"><div class="flex items-center gap-1.5 flex-wrap"><h4 class="font-bold text-xs text-white truncate">${mszIsBlocked(u.username) ? '⛔ ' : ''}${groupEmoji}${getUserDisplayName(u)}</h4>${isMe ? `<span class="text-[8px] bg-blue-500/10 text-blue-400 px-1.5 py-0.5 rounded font-semibold">Sen</span>` : ''}</div><p class="text-[10px] text-slate-500 truncate">@${escapeHtml(u.username)} • ${followerCount} Takipçi</p></div></div><div class="shrink-0">${!isMe ? `<button onclick="toggleFollowUser('${escapeHtml(u.username)}')" class="px-2 sm:px-3 py-1.5 text-[10px] font-semibold rounded-lg transition ${isFollowing ? 'bg-slate-800 text-slate-300' : 'bg-blue-600 hover:bg-blue-500 text-white shadow-sm'}">${isFollowing ? 'Takiptesin' : 'Takip Et'}</button>` : `<button onclick="switchTab('profile')" class="px-2 py-1.5 bg-slate-800 text-slate-300 text-[10px] font-semibold rounded-lg">Profilim</button>`}</div></div>`;
   }).join('');
 }
 async function toggleFollowUser(targetUsername) {
@@ -3141,6 +3144,7 @@ function startDirectMessageWith(username) {
   }
 }
 function selectChatUser(username) {
+  mszWatchBlockedBy(username);
   if (!canMessageUser(username)) { showToast('Önce istek gönder.', 'warning'); return; }
   selectedDmUser = username;
   if (dmUnreadCounts[username]) { dmUnreadCounts[username] = 0; renderDmUserList(); }
@@ -3172,6 +3176,7 @@ function sendFileAttachment(event) {
     const finish = (finalData) => {
       const text = isImage ? `📷 Resim: ${file.name}` : isVideo ? `🎥 Video: ${file.name}` : `🎵 Ses: ${file.name}`;
       const msg = { id: 'dm_' + Date.now() + '_' + Math.random().toString(36).substring(2,6), sender: currentUser.username, recipient: selectedDmUser, text, timestamp: new Date().toISOString(), replyTo: replyToMessage, attachment: { data: finalData, type: file.type, name: file.name, size: file.size } };
+      if (mszCantDm()) { showToast('⛔ Bu kullanıcıya mesaj gönderemezsin.', 'warning'); return; }
       dmsDb.push(msg);
       saveMessagesToDB();
       saveDmToFirebase(msg);
@@ -3238,6 +3243,7 @@ function stopAndSendMicRecording() {
     const reader = new FileReader();
     reader.onload = (e) => {
       const msg = { id: 'dm_' + Date.now() + '_' + Math.random().toString(36).substring(2,6), sender: currentUser.username, recipient: selectedDmUser, text: '🎤 Sesli mesaj', timestamp: new Date().toISOString(), replyTo: replyToMessage, attachment: { data: e.target.result, type: 'audio/webm', name: 'sesli.webm', size: blob.size } };
+      if (mszCantDm()) { showToast('⛔ Bu kullanıcıya mesaj gönderemezsin.', 'warning'); return; }
       dmsDb.push(msg);
       saveMessagesToDB();
       saveDmToFirebase(msg);
@@ -3260,7 +3266,8 @@ async function sendDirectMessage(e) {
   if (containsForbidden(text)) { showToast('Yasaklı içerik!', 'error'); return; }
   text = censorText(text);
   const msg = { id: 'dm_' + Date.now() + '_' + Math.random().toString(36).substring(2,6), sender: currentUser.username, recipient: selectedDmUser, text, timestamp: new Date().toISOString(), replyTo: replyToMessage };
-  dmsDb.push(msg);
+  if (mszCantDm()) { showToast('⛔ Bu kullanıcıya mesaj gönderemezsin.', 'warning'); return; }
+      dmsDb.push(msg);
   await saveMessagesToDB();
   await saveDmToFirebase(msg);
   dmLastMessageTime[selectedDmUser] = Date.now();
@@ -3416,6 +3423,7 @@ function renderPublicProfileModal(username) {
     if (totalPostCount > 0) postsList.innerHTML = `<div class="p-6 text-center text-sm text-slate-500 bg-slate-950 rounded-xl"><i class="fa-solid fa-lock text-slate-600 mb-2 text-xl"></i><br>Bu kullanıcının <strong class="text-blue-400">${totalPostCount}</strong> gönderisi arşivde.</div>`;
     else postsList.innerHTML = `<div class="p-6 text-center text-sm text-slate-500 bg-slate-950 rounded-xl">Gönderi yok.</div>`;
   } else postsList.innerHTML = userPosts.map(p => createPostCard(p)).join('');
+  mszProfileBlock(username);
 }
 function toggleFollowPublicUser() { if (viewingPublicUsername) toggleFollowUser(viewingPublicUsername); }
 function messagePublicUser() { if (viewingPublicUsername) startDirectMessageWith(viewingPublicUsername); }
@@ -3618,7 +3626,7 @@ function libraryCodeScore(c) {
 
 function getFilteredLibraryCodes() {
   const q = (libraryQuery || '').trim().toLowerCase();
-  let list = (codesDb || []).slice();
+  let list = (codesDb || []).filter(c => !mszIsBlocked(c.author?.username));
   if (libraryActiveTag !== 'all') {
     list = list.filter(c => Array.isArray(c.tags) && c.tags.includes(libraryActiveTag));
   }
@@ -4524,8 +4532,10 @@ function mszSave(id) { showToast(mszToggle('saved', id) ? '🔖 Kaydedildi.' : '
 function mszBlock(u) {
   if (!mszIsBlocked(u) && !confirm('@' + u + ' engellensin mi?')) return;
   const on = mszToggle('blocked', u);
+  const path = `blocks/${currentUser.username}/${u}`;
+  if (on) mszSet(path, true); else mszDel(path);
   if (on && selectedDmUser === u) { selectedDmUser = null; renderChatMessages(); }
-  showToast(on ? 'Engellendi.' : 'Engel kaldırıldı.', 'info'); renderFeed();
+  showToast(on ? 'Engellendi.' : 'Engel kaldırıldı.', 'info'); renderFeed(); renderUsersLeaderboard();
 }
 async function mszReport(id) {
   if (!confirm('Bu gönderi şikayet edilsin mi?')) return;
@@ -4568,6 +4578,10 @@ function mszStart() {
   mszPollInputs();
   if (mszStarted === currentUser.username) return;
   mszStarted = currentUser.username;
+  mszWatch('blocks/' + currentUser.username, v => {
+    try { localStorage.setItem('msz_blocked_' + currentUser.username, JSON.stringify(Object.keys(v))); } catch (e) {}
+    mszRefresh();
+  });
   mszWatch('pollVotes', v => { mszVotes = v; renderFeed(); });
   if (hasModPermission()) mszWatch('reports', v => { mszReports = v; mszModReports(); });
 }
@@ -4598,3 +4612,27 @@ document.addEventListener('input', e => {
   mszSet(`dmstate/${mszChatId()}/${currentUser.username}/typing`, mszTyped);
 });
 Object.assign(window, { mszSetFilter, mszSave, mszBlock, mszReport, mszDismiss, mszVote });
+
+var mszBlockedBy = {}, mszByWatch = {};
+function mszWatchBlockedBy(u) {
+  if (mszByWatch[u]) return;
+  mszByWatch[u] = mszWatch(`blocks/${u}/${currentUser.username}`, v => {
+    mszBlockedBy[u] = v === true;
+    if (v === true && selectedDmUser === u) { selectedDmUser = null; renderChatMessages(); showToast('⛔ Bu kullanıcıya ulaşamazsın.', 'warning'); }
+  });
+}
+function mszCantDm() { return mszIsBlocked(selectedDmUser) || !!mszBlockedBy[selectedDmUser]; }
+function mszRefresh() { renderFeed(); renderUsersLeaderboard(); renderDmUserList(); renderDmRequestsInbox(); renderGames(); renderLibrary(); renderGroupChatMessages(); }
+function mszProfileBlock(u) {
+  const follow = $('pub-profile-follow-btn'); if (!follow || !currentUser) return;
+  let b = $('msz-block-btn');
+  if (!b) { b = document.createElement('button'); b.id = 'msz-block-btn'; follow.parentElement.appendChild(b); }
+  const on = mszIsBlocked(u);
+  b.textContent = on ? '⛔ Engeli aç' : '⛔';
+  b.title = on ? 'Engeli aç' : 'Engelle';
+  b.className = 'px-4 py-2 text-sm font-semibold rounded-xl border ' + (on ? 'bg-red-600 border-red-500 text-white' : 'bg-slate-800 border-slate-700');
+  b.style.display = u === currentUser.username ? 'none' : '';
+  b.onclick = () => mszBlock(u);
+  const list = $('pub-profile-posts-list');
+  if (on && list) list.innerHTML = '<div class="text-center text-xs text-slate-500 py-6">⛔ Bu kullanıcıyı engelledin.</div>';
+}
