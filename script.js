@@ -1110,6 +1110,7 @@ function sendDmRequest(targetUsername) {
   if (!currentUser || !targetUsername) return;
   if (isBanned()) { showToast('🚫 Banlıyken istek gönderemezsin.', 'warning'); return; }
   if (targetUsername === currentUser.username) { showToast('Kendine istek gönderemezsin.', 'warning'); return; }
+  if (mszIsBlocked(targetUsername) || mszBlockedBy[targetUsername]) { showToast('Engellediğin veya seni engelleyen kullanıcıya istek gönderemezsin.', 'warning'); return; }
   const tPol = usersDb[targetUsername]?.dmPolicy || 'request';
   if (tPol === 'followers' && !(usersDb[targetUsername]?.followers || []).includes(currentUser.username)) {
     showToast('Bu kullanıcıya sadece takipçileri mesaj atabilir.', 'warning');
@@ -3299,7 +3300,7 @@ async function deleteDmMessage(msgId) {
 function renderChatMessages() {
   const container = $('chat-messages-inner');
   if (!container) return;
-  if (!selectedDmUser) { container.innerHTML = `<div class="h-full flex items-center justify-center text-slate-500 text-xs text-center p-4">Sohbet seç.</div>`; return; }
+  if (!selectedDmUser) { v4RenderPicker(); return; }
   const convo = dmsDb
     .filter(m => (m.sender === currentUser.username && m.recipient === selectedDmUser) || (m.sender === selectedDmUser && m.recipient === currentUser.username))
     .sort((a, b) => {
@@ -3402,11 +3403,7 @@ function renderPublicProfileModal(username) {
   }
   $('pub-profile-bio').innerText = u.bio || 'Biyografi yok.';
   const lb = $('pub-profile-links');
-  if (lb) lb.innerHTML = (u.links || []).map(l => {
-    const href = l.startsWith('http') ? l : 'https://' + l;
-    const trusted = isTrustedUrl(href);
-    return `<a href="javascript:void(0)" onclick="openSafeLink('${href.replace(/'/g, "\\'")}')" class="profile-link">${escapeHtml(l)}${trusted ? '' : ' <i class="fa-solid fa-shield-halved"></i>'}</a>`;
-  }).join('');
+  if (lb) { lb.innerHTML = v4RenderLinks(u.links); lb.onclick = v4LinkClick; }
   const followers = u.followers || [], following = u.following || [];
   const userPosts = postsDb.filter(p => p.author?.username === username).sort((a,b) => new Date(b.createdAt) - new Date(a.createdAt));
   const totalPostCount = getTotalPostCount(username);
@@ -4635,4 +4632,218 @@ function mszProfileBlock(u) {
   b.onclick = () => mszBlock(u);
   const list = $('pub-profile-posts-list');
   if (on && list) list.innerHTML = '<div class="text-center text-xs text-slate-500 py-6">⛔ Bu kullanıcıyı engelledin.</div>';
+}
+
+// ============================================================
+// v4.0 — canvas (girinti, öneriler, ayar, Ctrl+F), profil linkleri
+// ============================================================
+const V4_SET_KEY = 'msz_v4_canvas';
+const v4Set = { autoIndent: true, suggest: true };
+try { Object.assign(v4Set, JSON.parse(localStorage.getItem(V4_SET_KEY) || '{}')); } catch (e) {}
+function v4SaveSet() { try { localStorage.setItem(V4_SET_KEY, JSON.stringify(v4Set)); } catch (e) {} }
+
+const V4_WORDS = {
+  html: ['html','head','body','div','span','section','header','footer','nav','main','button','input','form','label','script','style','link','meta','title','canvas','img','table','class','id','href','src','alt','onclick','DOCTYPE'],
+  css: ['display','flex','grid','position','absolute','relative','fixed','margin','padding','background','background-color','color','font-size','font-family','border','border-radius','width','height','max-width','justify-content','align-items','gap','transform','transition','animation','opacity','z-index','overflow','box-shadow','text-align','cursor'],
+  js: ['const','let','var','function','return','if','else','for','while','switch','case','break','class','new','this','async','await','try','catch','document','getElementById','querySelector','addEventListener','console','setTimeout','setInterval','JSON','Math','Array','Object','fetch','localStorage','window']
+};
+function v4Lang(name) { const n = (name || '').toLowerCase(); return n.endsWith('.css') ? 'css' : n.endsWith('.js') ? 'js' : 'html'; }
+
+let v4SugBox = null;
+function v4HideSug() { if (v4SugBox) v4SugBox.style.display = 'none'; }
+function v4InsertText(ed, text, start, end) {
+  ed.setRangeText(text, start, end, 'end');
+  ed.dispatchEvent(new Event('input', { bubbles: true }));
+}
+function v4ShowSug(ed) {
+  if (!v4Set.suggest) return v4HideSug();
+  const m = ed.value.slice(0, ed.selectionStart).match(/[A-Za-z_\-][\w\-]*$/);
+  if (!m || m[0].length < 2) return v4HideSug();
+  const word = m[0].toLowerCase();
+  const file = (canvasFiles[canvasActiveFile] || {}).name || 'index.html';
+  const list = V4_WORDS[v4Lang(file)].filter(k => k.toLowerCase().startsWith(word) && k.toLowerCase() !== word).slice(0, 8);
+  if (!list.length) return v4HideSug();
+  if (!v4SugBox) {
+    v4SugBox = document.createElement('div');
+    v4SugBox.className = 'v4-sug';
+    ed.parentElement.style.position = 'relative';
+    ed.parentElement.appendChild(v4SugBox);
+  }
+  v4SugBox.innerHTML = list.map(k => `<button type="button" class="v4-sug-item">${k}</button>`).join('');
+  v4SugBox.style.display = 'block';
+  v4SugBox.querySelectorAll('.v4-sug-item').forEach((btn, i) => {
+    btn.addEventListener('mousedown', e => {
+      e.preventDefault();
+      const s = ed.selectionStart;
+      v4InsertText(ed, list[i], s - m[0].length, s);
+      v4HideSug();
+      ed.focus();
+    });
+  });
+}
+
+function v4ToggleSetPanel() {
+  let p = $('v4-set-panel');
+  if (p) { p.remove(); return; }
+  p = document.createElement('div');
+  p.id = 'v4-set-panel';
+  p.className = 'v4-set-panel';
+  p.innerHTML = `<label><input type="checkbox" id="v4-ai" ${v4Set.autoIndent ? 'checked' : ''}> Otomatik girinti</label><label><input type="checkbox" id="v4-sg" ${v4Set.suggest ? 'checked' : ''}> Kod önerileri</label>`;
+  document.body.appendChild(p);
+  p.querySelector('#v4-ai').onchange = e => { v4Set.autoIndent = e.target.checked; v4SaveSet(); };
+  p.querySelector('#v4-sg').onchange = e => { v4Set.suggest = e.target.checked; v4SaveSet(); if (!v4Set.suggest) v4HideSug(); };
+}
+
+const v4Ed = $('canvas-editor');
+if (v4Ed) {
+  v4Ed.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { v4HideSug(); return; }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && v4Set.autoIndent) {
+      e.preventDefault();
+      const s = v4Ed.selectionStart;
+      const ls = v4Ed.value.lastIndexOf('\n', s - 1) + 1;
+      const line = v4Ed.value.slice(ls, s);
+      const indent = (line.match(/^[ \t]*/) || [''])[0];
+      const extra = /[{\[(:]\s*$/.test(line) ? '  ' : '';
+      v4InsertText(v4Ed, '\n' + indent + extra, s, v4Ed.selectionEnd);
+    }
+  });
+  v4Ed.addEventListener('input', () => v4ShowSug(v4Ed));
+  v4Ed.addEventListener('blur', () => setTimeout(v4HideSug, 150));
+  v4Ed.addEventListener('scroll', v4HideSug);
+  const tabsEl = $('canvas-file-tabs');
+  if (tabsEl && !$('v4-set-btn')) {
+    const b = document.createElement('button');
+    b.id = 'v4-set-btn';
+    b.type = 'button';
+    b.className = 'v4-set-btn';
+    b.title = 'Canvas ayarları';
+    b.innerHTML = '<i class="fa-solid fa-gear"></i>';
+    b.onclick = v4ToggleSetPanel;
+    tabsEl.prepend(b);
+  }
+}
+
+// Ctrl+F (PC): canvas sekmesindeyken tarayıcı aramasını engelle, önizlemeyi güncelle
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f' && typeof activeTab !== 'undefined' && activeTab === 'canvas') {
+    e.preventDefault();
+    runCanvas();
+    showToast('Önizleme güncellendi.', 'info');
+  }
+});
+
+// Profil linkleri: tanıdık = mavi (tıklayınca açılır), bilinmeyen = koyu sarı (uyarı)
+function v4RenderLinks(links) {
+  return (links || []).map(l => {
+    const href = l.startsWith('http') ? l : 'https://' + l;
+    const known = isTrustedUrl(href);
+    return `<a href="javascript:void(0)" data-href="${escapeHtml(href)}" data-known="${known ? 1 : 0}" class="${known ? 'v4-link-known' : 'v4-link-unknown'}">${known ? '<i class="fa-solid fa-link"></i>' : '<i class="fa-solid fa-triangle-exclamation"></i>'} ${escapeHtml(l)}</a>`;
+  }).join('');
+}
+function v4LinkClick(e) {
+  const a = e.target.closest('a[data-href]');
+  if (!a) return;
+  e.preventDefault();
+  const href = a.dataset.href;
+  if (a.dataset.known === '1') { window.open(href, '_blank', 'noopener,noreferrer'); return; }
+  document.getElementById('v4-unknown-modal')?.remove();
+  const m = document.createElement('div');
+  m.id = 'v4-unknown-modal';
+  m.className = 'fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[110] flex items-center justify-center p-4';
+  m.innerHTML = `<div class="bg-slate-900 border border-amber-500/40 rounded-2xl max-w-md w-full p-6 space-y-4"><p class="text-sm text-white font-semibold">Bu linki tanımıyoruz. Açacak mısın?</p><p class="text-xs text-slate-400 break-all">${escapeHtml(href)}</p><div class="flex justify-end gap-2"><button id="v4-u-ok" class="px-4 py-2 bg-amber-500 text-slate-950 text-xs font-bold rounded-xl">Aç</button><button id="v4-u-cancel" class="px-4 py-2 bg-slate-800 text-slate-300 text-xs font-semibold rounded-xl">İptal</button></div></div>`;
+  document.body.appendChild(m);
+  m.querySelector('#v4-u-cancel').onclick = () => m.remove();
+  m.querySelector('#v4-u-ok').onclick = () => { window.open(href, '_blank', 'noopener,noreferrer'); m.remove(); };
+  m.onclick = ev => { if (ev.target === m) m.remove(); };
+}
+
+// ===== v4.0 — ek düzeltmeler =====
+// Canvas: HTML'de açılış etiketi yazılınca kapanış etiketi otomatik eklensin
+const V4_VOID = new Set(['area','base','br','col','embed','hr','img','input','link','meta','source','track','wbr']);
+if (v4Ed) {
+  v4Ed.addEventListener('input', e => {
+    if (e.inputType !== 'insertText' || e.data !== '>') return;
+    if (v4Lang((canvasFiles[canvasActiveFile] || {}).name) !== 'html') return;
+    const pos = v4Ed.selectionStart;
+    const before = v4Ed.value.slice(0, pos);
+    const m = before.match(/<(\/?)([a-zA-Z][\w-]*)(?:\s[^<>]*)?>$/);
+    if (!m || m[1] === '/' || /\/>$/.test(before)) return;
+    if (V4_VOID.has(m[2].toLowerCase())) return;
+    v4InsertText(v4Ed, `</${m[2]}>`, pos, pos);
+    v4Ed.setSelectionRange(pos, pos);
+  });
+}
+
+// Profil ekranında linkleri göster
+{
+  const _renderProfileTabOrig = renderProfileTab;
+  renderProfileTab = function () {
+    _renderProfileTabOrig();
+    const el = $('profile-links');
+    if (el) { el.innerHTML = v4RenderLinks(currentUser.links); el.onclick = v4LinkClick; }
+  };
+}
+
+// DM: önce ortada kullanıcı seç, sonra tıklayınca sohbet aç
+function v4RenderPicker() {
+  const c = $('chat-messages-inner');
+  if (!c) return;
+  if (!$('v4-picker-q')) {
+    c.innerHTML = `<div class="space-y-2"><input id="v4-picker-q" type="text" placeholder="Kullanıcı ara..." class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-600 focus:outline-none focus:border-blue-500"><div id="v4-picker-list" class="space-y-1"></div></div>`;
+    $('v4-picker-q').oninput = () => v4FillPicker();
+    $('v4-picker-list').addEventListener('click', e => {
+      const open = e.target.closest('[data-open]');
+      const send = e.target.closest('[data-send]');
+      const req = e.target.closest('[data-req]');
+      if (open) selectChatUser(open.dataset.open);
+      else if (send) { sendDmRequest(send.dataset.send); v4FillPicker(); }
+      else if (req) openDmRequestModal(req.dataset.req);
+    });
+  }
+  v4FillPicker();
+}
+function v4FillPicker() {
+  const list = $('v4-picker-list');
+  if (!list || !currentUser) return;
+  const q = ($('v4-picker-q')?.value || '').trim().toLowerCase();
+  const users = Object.values(usersDb)
+    .filter(u => u.username !== currentUser.username && (!q || u.username.includes(q) || (u.fullname || '').toLowerCase().includes(q)))
+    .sort((a, b) => (canMessageUser(b.username) - canMessageUser(a.username)) || a.username.localeCompare(b.username))
+    .slice(0, 40);
+  if (!users.length) { list.innerHTML = `<div class="text-center text-xs text-slate-500 py-6">Kullanıcı yok.</div>`; return; }
+  list.innerHTML = users.map(u => {
+    const blocked = mszIsBlocked(u.username) || !!mszBlockedBy[u.username];
+    const status = getDmRequestStatus(u.username);
+    const pendingToMe = dmRequestsDb.find(r => r.from === u.username && r.to === currentUser.username && r.status === 'pending');
+    let btn;
+    if (blocked) btn = `<span class="text-[10px] text-red-400 font-semibold">Engelli</span>`;
+    else if (canMessageUser(u.username)) btn = `<button type="button" data-open="${u.username}" class="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-bold rounded-lg">Sohbet</button>`;
+    else if (pendingToMe) btn = `<button type="button" data-req="${pendingToMe.id}" class="px-2.5 py-1 bg-amber-600 text-white text-[10px] font-bold rounded-lg">İncele</button>`;
+    else btn = `${status === 'pending' ? '<span class="text-[10px] text-amber-400 mr-1">Bekliyor</span>' : ''}<button type="button" data-send="${u.username}" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold rounded-lg">${status === 'pending' ? 'Tekrar istek' : 'İstek gönder'}</button>`;
+    return `<div class="flex items-center justify-between gap-2 p-2 rounded-lg hover:bg-slate-800 transition"><div class="flex items-center gap-2 min-w-0 flex-1">${renderAvatar(u, 'w-8 h-8 text-xs')}<div class="min-w-0"><div class="font-bold text-xs text-white truncate">${getUserDisplayName(u)}</div><div class="text-[10px] text-slate-500 truncate">@${u.username}</div></div></div><div class="shrink-0 flex items-center">${btn}</div></div>`;
+  }).join('');
+}
+function v4DmBack() {
+  selectedDmUser = null;
+  cancelReply();
+  $('chat-target-avatar').innerHTML = '';
+  $('chat-target-name').innerHTML = 'Sohbet seç';
+  $('chat-target-handle').innerText = '—';
+  $('chat-view-profile-btn').classList.add('hidden');
+  $('dm-input-text').disabled = true;
+  $('dm-send-btn').disabled = true;
+  renderDmUserList();
+  renderChatMessages();
+}
+{
+  const back = $('v4-dm-back');
+  if (back) back.onclick = v4DmBack;
+}
+{
+  const _renderDmUserListOrig = renderDmUserList;
+  renderDmUserList = function () {
+    _renderDmUserListOrig();
+    if (!selectedDmUser) renderChatMessages();
+  };
 }
