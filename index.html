@@ -1025,5 +1025,19 @@
   </div>
 
   <script type="module" src="script.js"></script>
+<!-- v4.1: MSZ Asistan (sağ alt) -->
+<button id="v41-ai-fab" type="button" class="v41-fab" title="MSZ Asistan"><i class="fa-solid fa-robot"></i><span>AI</span></button>
+<div id="v41-ai-panel" class="v41-ai-panel hidden" style="display:none">
+  <div class="v41-ai-head"><span><i class="fa-solid fa-robot text-blue-400"></i> MSZ Asistan</span><button type="button" id="v41-ai-close" class="v41-ai-x" aria-label="Kapat"><i class="fa-solid fa-xmark"></i></button></div>
+  <div id="v41-ai-log" class="v41-ai-log"></div>
+  <div class="v41-ai-chips">
+    <button type="button" data-q="Platform nedir?">Platform nedir?</button>
+    <button type="button" data-q="Tik nasıl alınır?">Tik nasıl alınır?</button>
+    <button type="button" data-q="Etiket nasıl?">Etiket nasıl?</button>
+    <button type="button" data-q="Canvas">Canvas</button>
+    <button type="button" data-q="MOD">MOD</button>
+  </div>
+  <div class="v41-ai-form"><input id="v41-ai-input" type="text" placeholder="Bir şey sor..." autocomplete="off"><button type="button" id="v41-ai-send">Gönder</button></div>
+</div>
 </body>
 </html>
