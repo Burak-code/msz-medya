@@ -3537,10 +3537,16 @@ async function tikKontrolEt() {
 // MOD PANEL
 // ============================================================
 function renderModPanel() {
-  mszModReports();
-  if (!hasModPermission()) return;
-  renderModBannedList();
-  renderModUserSearch();
+  if (!hasModPermission()) {
+    const list = $('mod-banned-list');
+    if (list) list.innerHTML = `<div class="text-center text-xs text-slate-500 py-4">Bu paneli görmek için MOD yetkisi gerekir.</div>`;
+    return;
+  }
+  const safe = (label, fn) => { try { fn(); } catch (e) { console.error('MOD paneli (' + label + '):', e); } };
+  safe('istatistik', v41ModStats);
+  safe('şikayetler', mszModReports);
+  safe('banlılar', renderModBannedList);
+  safe('kullanıcı arama', () => { renderModUserSearch(); filterModUserSearch(); });
 }
 function renderModBannedList() {
   const container = $('mod-banned-list');
@@ -4548,7 +4554,7 @@ function mszModReports() {
     return `<div class="bg-slate-800 rounded-lg p-2 text-xs text-slate-300 break-words">@${escapeHtml(p.author.username)}: ${escapeHtml(p.text || '(medya)')}<div class="mt-1">${Object.keys(r).length} şikayet · <button class="text-red-400" onclick="openModDeletePostModal('${id}')">Sil</button> · <button onclick="mszDismiss('${id}')">Yoksay</button></div></div>`;
   }).join('') || '<div class="text-[11px] text-slate-500">Şikayet yok.</div>');
 }
-function mszDismiss(id) { mszDel('reports/' + id); }
+function mszDismiss(id) { mszDel('reports/' + id); if (mszReports) delete mszReports[id]; mszModReports(); }
 function mszPollInputs() {
   if ($('msz-poll') || !$('post-media-preview')) return;
   const d = document.createElement('details'); d.id = 'msz-poll'; d.className = 'mt-2 text-xs text-slate-400';
@@ -4650,36 +4656,60 @@ const V4_WORDS = {
 function v4Lang(name) { const n = (name || '').toLowerCase(); return n.endsWith('.css') ? 'css' : n.endsWith('.js') ? 'js' : 'html'; }
 
 let v4SugBox = null;
-function v4HideSug() { if (v4SugBox) v4SugBox.style.display = 'none'; }
-function v4InsertText(ed, text, start, end) {
-  ed.setRangeText(text, start, end, 'end');
-  ed.dispatchEvent(new Event('input', { bubbles: true }));
-}
+const V4_EVENTS = ['onabort','onafterprint','onanimationend','onanimationstart','onbeforeprint','onbeforeunload','onblur','oncanplay','oncanplaythrough','onchange','onclick','onclose','oncontextmenu','oncopy','oncut','ondblclick','ondrag','ondragend','ondragenter','ondragleave','ondragover','ondragstart','ondrop','ondurationchange','onemptied','onended','onerror','onfocus','onfocusin','onfocusout','onhashchange','oninput','oninvalid','onkeydown','onkeypress','onkeyup','onload','onloadeddata','onloadedmetadata','onmessage','onmousedown','onmouseenter','onmouseleave','onmousemove','onmouseout','onmouseover','onmouseup','onpaste','onpause','onplay','onplaying','onpointerdown','onpointermove','onpointerup','onprogress','onratechange','onreset','onresize','onscroll','onsearch','onseeked','onseeking','onselect','onstalled','onstorage','onsubmit','ontimeupdate','ontoggle','ontouchend','ontouchmove','ontouchstart','ontransitionend','onunload','onvolumechange','onwaiting','onwheel'];
+let v4SugCtx = null;
+function v4HideSug() { if (v4SugBox) v4SugBox.style.display = 'none'; v4SugCtx = null; }
 function v4ShowSug(ed) {
   if (!v4Set.suggest) return v4HideSug();
   const m = ed.value.slice(0, ed.selectionStart).match(/[A-Za-z_\-][\w\-]*$/);
-  if (!m || m[0].length < 2) return v4HideSug();
+  if (!m) return v4HideSug();
   const word = m[0].toLowerCase();
-  const file = (canvasFiles[canvasActiveFile] || {}).name || 'index.html';
-  const list = V4_WORDS[v4Lang(file)].filter(k => k.toLowerCase().startsWith(word) && k.toLowerCase() !== word).slice(0, 8);
+  const lang = v4Lang((canvasFiles[canvasActiveFile] || {}).name);
+  const items = [];
+  if (lang === 'html') {
+    V4_EVENTS.filter(e => e.startsWith(word) || e.startsWith('on' + word))
+      .forEach(e => items.push({ label: e + '=""', insert: e + '=""', cursor: e.length + 2 }));
+  }
+  if (word.length >= 2) {
+    V4_WORDS[lang].filter(k => k.toLowerCase().startsWith(word) && k.toLowerCase() !== word)
+      .forEach(k => items.push({ label: k, insert: k, cursor: k.length }));
+  }
+  const list = items.slice(0, 80);
   if (!list.length) return v4HideSug();
   if (!v4SugBox) {
     v4SugBox = document.createElement('div');
-    v4SugBox.className = 'v4-sug';
     ed.parentElement.style.position = 'relative';
     ed.parentElement.appendChild(v4SugBox);
   }
-  v4SugBox.innerHTML = list.map(k => `<button type="button" class="v4-sug-item">${k}</button>`).join('');
-  v4SugBox.style.display = 'block';
-  v4SugBox.querySelectorAll('.v4-sug-item').forEach((btn, i) => {
-    btn.addEventListener('mousedown', e => {
-      e.preventDefault();
-      const s = ed.selectionStart;
-      v4InsertText(ed, list[i], s - m[0].length, s);
-      v4HideSug();
-      ed.focus();
-    });
+  v4SugBox.className = 'v4-sug v41';
+  v4SugBox.innerHTML = list.map((it, i) => `<button type="button" class="v4-sug-item" data-i="${i}">${escapeHtml(it.label)}</button>`).join('');
+  v4SugCtx = { ed, len: m[0].length, items: list, sel: 0 };
+  v4SugBox.style.display = 'flex';
+  v4SugBox.querySelectorAll('.v4-sug-item').forEach(btn => {
+    btn.addEventListener('mousedown', e => { e.preventDefault(); v4Accept(Number(btn.dataset.i)); });
   });
+  v4MarkSel();
+}
+function v4MarkSel() {
+  if (!v4SugBox || !v4SugCtx) return;
+  v4SugBox.querySelectorAll('.v4-sug-item').forEach((b, i) => {
+    b.classList.toggle('on', i === v4SugCtx.sel);
+    if (i === v4SugCtx.sel) b.scrollIntoView({ block: 'nearest' });
+  });
+}
+function v4Accept(idx) {
+  const c = v4SugCtx; if (!c) return;
+  const it = c.items[idx]; if (!it) return;
+  const ed = c.ed, end = ed.selectionStart, start = end - c.len;
+  ed.setRangeText(it.insert, start, end, 'end');
+  ed.setSelectionRange(start + it.cursor, start + it.cursor);
+  v4HideSug();
+  ed.dispatchEvent(new Event('input', { bubbles: true }));
+  ed.focus();
+}
+function v4InsertText(ed, text, start, end) {
+  ed.setRangeText(text, start, end, 'end');
+  ed.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 function v4ToggleSetPanel() {
@@ -4847,3 +4877,129 @@ function v4DmBack() {
     if (!selectedDmUser) renderChatMessages();
   };
 }
+
+// ============================================================
+// v4.1 — katman düzeltmesi, MSZ Asistan, canvas tuş kontrolü, mod istatistikleri
+// ============================================================
+
+// 1) Açılan her pencere en üst katmana çıkar (uyarılar arkada kalmaz)
+let v41TopZ = 200;
+const v41Shown = new WeakSet();
+function v41IsShown(el) {
+  if (!el || el.classList.contains('hidden') || el.style.display === 'none') return false;
+  return getComputedStyle(el).display !== 'none';
+}
+function v41RaiseScan() {
+  document.querySelectorAll('.fixed.inset-0, #v41-ai-panel').forEach(el => {
+    if (el.id === 'boot-screen') return;
+    if (v41IsShown(el)) {
+      if (!v41Shown.has(el)) { v41Shown.add(el); el.style.zIndex = String(++v41TopZ); }
+    } else v41Shown.delete(el);
+  });
+}
+
+// 2) Mod istatistik satırı
+function v41ModStats() {
+  const tab = $('tab-content-mod'); if (!tab) return;
+  let el = $('v41-mod-stats');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'v41-mod-stats';
+    el.className = 'v41-stats';
+    tab.insertBefore(el, tab.children[1] || null);
+    el.addEventListener('click', e => { if (e.target.closest('[data-v41-refresh]')) renderModPanel(); });
+  }
+  const now = Date.now();
+  const active = (bannedUsers || []).filter(b => new Date(b.until).getTime() > now).length;
+  const reports = Object.keys(mszReports || {}).length;
+  const users = Object.keys(usersDb || {}).length;
+  el.innerHTML = `<div><b>${active}</b><span>aktif ban</span></div><div><b>${reports}</b><span>şikayet</span></div><div><b>${users}</b><span>kullanıcı</span></div><button type="button" data-v41-refresh class="v41-refresh" title="Yenile"><i class="fa-solid fa-rotate"></i></button>`;
+}
+
+// 3) Canvas: öneri listesinde ok tuşları, Tab/Enter ile seçim, Esc ile kapat
+function v41SugKey(e) {
+  if (!v4SugCtx || !v4SugBox || v4SugBox.style.display === 'none') return;
+  const n = v4SugCtx.items.length;
+  if (e.key === 'ArrowDown') v4SugCtx.sel = (v4SugCtx.sel + 1) % n;
+  else if (e.key === 'ArrowUp') v4SugCtx.sel = (v4SugCtx.sel - 1 + n) % n;
+  else if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { e.preventDefault(); e.stopImmediatePropagation(); v4Accept(v4SugCtx.sel); return; }
+  else if (e.key === 'Escape') { e.stopImmediatePropagation(); v4HideSug(); return; }
+  else return;
+  e.preventDefault(); e.stopImmediatePropagation(); v4MarkSel();
+}
+
+// 4) MSZ Asistan — platform, tik şartları, etiket, canvas, MOD
+const V41_ANSWERS = {
+  tik: { dm: true, html: `<p><b>Tik</b>, profilinde görünen onay rozetidir.</p><p>Tik almak için önce <b>Tik Kuralları</b>'nı kabul etmen gerekir. Tik kodunu yalnızca yetkili kişiler verir.</p><p>Tik almak için <b>@burak_msz</b> ile iletişime geç.</p>` },
+  etiket: { html: `<p><b>@</b> ile birini etiketleyebilirsin; etiketlenen kişinin adı <span style="color:#60a5fa">mavi</span> görünür ve tıklayınca profili açılır.</p><p><b>#</b> ile hashtag yazarsan o da mavi görünür; tıklayınca o hashtag'li gönderiler listelenir.</p>` },
+  canvas: { html: `<p>Canvas'ta <b>Enter</b> otomatik girinti ekler. Yazarken öneriler sol alta alt alta çıkar; ok tuşlarıyla gezip <b>Tab</b> veya <b>Enter</b> ile ekleyebilirsin.</p><p>HTML dosyasında bir harf yazınca <b>onclick</b>, <b>onchange</b> gibi tüm olay niteliklerini görürsün. Ayarlar dişlisinden önerileri kapatabilirsin. <b>Ctrl+F</b> önizlemeyi günceller.</p>` },
+  mod: { html: `<p>MOD yetkisi olanlar <b>MOD</b> sekmesinde şikayetleri görür, kullanıcıları banlayıp ban kaldırır ve tik yetkilerini yönetir.</p>` },
+  platform: { html: `<p><b>MSZ Medya</b>; gönderi paylaşma, yorum, DM ve gruplar, profiller, oyunlar, canvas kod alanı, kod kütüphanesi ve MOD sistemi olan bir sosyal platform.</p><p>Hashtag ve etiketler, yer imi, anketler ve planlı gönderiler de burada.</p>` },
+  bilinmeyen: { html: `<p>Bunu tam anlayamadım. Şunları sorabilirsin: <b>platform</b>, <b>tik</b>, <b>etiket</b>, <b>canvas</b>, <b>MOD</b>.</p>` }
+};
+function v41Answer(raw) {
+  const t = (raw || '').toLocaleLowerCase('tr');
+  if (/(^|\W)tik(\W|$)|rozet|onay/.test(t)) return V41_ANSWERS.tik;
+  if (/etiket|@|mention|hashtag|#|mavi/.test(t)) return V41_ANSWERS.etiket;
+  if (/canvas|html|css|kod|girinti|öneri/.test(t)) return V41_ANSWERS.canvas;
+  if (/mod|ban|şikayet|sikayet|yetki/.test(t)) return V41_ANSWERS.mod;
+  if (/platform|nedir|ne işe|nasıl kullan|msz|uygulama/.test(t)) return V41_ANSWERS.platform;
+  return V41_ANSWERS.bilinmeyen;
+}
+function v41AiOpen() {
+  const p = $('v41-ai-panel'); if (!p) return;
+  p.classList.remove('hidden');
+  p.style.display = 'flex';
+  p.style.zIndex = String(++v41TopZ);
+  const log = $('v41-ai-log');
+  if (log && !log.children.length) v41AiBot(`<p>Merhaba! MSZ Medya hakkında sorabilirsin.</p>`);
+  setTimeout(() => $('v41-ai-input')?.focus(), 50);
+}
+function v41AiClose() { const p = $('v41-ai-panel'); if (p) { p.classList.add('hidden'); p.style.display = 'none'; } }
+function v41AiToggle() { const p = $('v41-ai-panel'); if (p && p.style.display === 'flex') v41AiClose(); else v41AiOpen(); }
+function v41AiAdd(cls, html) {
+  const log = $('v41-ai-log'); if (!log) return;
+  const d = document.createElement('div');
+  d.className = 'v41-msg ' + cls;
+  d.innerHTML = html;
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+}
+function v41AiBot(html, withDm) {
+  v41AiAdd('bot', html + (withDm ? `<button type="button" class="v41-dm-btn" data-v41-dm><i class="fa-solid fa-paper-plane"></i> @burak_msz ile DM</button>` : ''));
+}
+function v41AiAsk(q) {
+  const text = (q || '').trim(); if (!text) return;
+  v41AiAdd('me', escapeHtml(text));
+  const a = v41Answer(text);
+  setTimeout(() => v41AiBot(a.html, a.dm), 120);
+}
+function v41OpenBurak() {
+  v41AiClose();
+  if (!currentUser) { showToast('Önce giriş yapmalısın.', 'warning'); return; }
+  if (!usersDb['burak_msz']) { showToast('burak_msz kullanıcısı bulunamadı.', 'warning'); return; }
+  switchTab('messages');
+  if (canMessageUser('burak_msz')) selectChatUser('burak_msz');
+  else showToast('Burak\'a DM isteği gönderebilirsin.', 'info');
+}
+
+// 5) Bağlamalar
+function v41Bind() {
+  let raf = 0;
+  new MutationObserver(() => {
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; v41RaiseScan(); });
+  }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style'] });
+  v41RaiseScan();
+
+  $('v41-ai-fab')?.addEventListener('click', v41AiToggle);
+  $('v41-ai-close')?.addEventListener('click', v41AiClose);
+  $('v41-ai-send')?.addEventListener('click', () => { const i = $('v41-ai-input'); v41AiAsk(i.value); i.value = ''; });
+  $('v41-ai-input')?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); const i = e.target; v41AiAsk(i.value); i.value = ''; }
+  });
+  document.querySelectorAll('#v41-ai-panel [data-q]').forEach(b => b.addEventListener('click', () => v41AiAsk(b.dataset.q)));
+  $('v41-ai-log')?.addEventListener('click', e => { if (e.target.closest('[data-v41-dm]')) v41OpenBurak(); });
+
+  if (v4Ed) v4Ed.addEventListener('keydown', v41SugKey, true);
+}
+v41Bind();
