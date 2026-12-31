@@ -734,3 +734,348 @@ html[data-theme="light"] body::before { opacity: 0.09; }
 .v4-link-known{color:#60a5fa;background:rgba(59,130,246,.12);border:1px solid rgba(59,130,246,.35)}
 .v4-link-unknown{color:#eab308;background:rgba(113,63,18,.35);border:1px solid rgba(161,98,7,.5)}
 @media (max-width:640px){.v4-sug{max-width:45%;max-height:90px;font-size:10px}.v4-set-panel{left:8px;right:8px}}
+
+/* ===== v4.1 ===== */
+.v41-fab{position:fixed;right:16px;bottom:16px;z-index:90;width:52px;height:52px;border-radius:999px;border:0;cursor:pointer;background:linear-gradient(135deg,#2563eb,#7c3aed);color:#fff;box-shadow:0 8px 24px rgba(37,99,235,.45);display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:15px;transition:transform .15s}
+.v41-fab span{font-size:9px;font-weight:700;letter-spacing:.5px;margin-top:-2px}
+.v41-fab:hover{transform:scale(1.07)}
+@media (max-width:767px){.v41-fab{bottom:78px;right:12px;width:46px;height:46px}}
+.v41-ai-panel{position:fixed;right:16px;bottom:80px;width:330px;max-width:calc(100vw - 24px);height:440px;max-height:calc(100vh - 170px);z-index:140;flex-direction:column;background:#0f172a;border:1px solid #334155;border-radius:16px;box-shadow:0 20px 50px rgba(0,0,0,.5);overflow:hidden;color:#e2e8f0}
+@media (max-width:767px){.v41-ai-panel{bottom:136px;right:12px}}
+.v41-ai-head{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid #1e293b;font-size:13px;font-weight:700;color:#fff}
+.v41-ai-x{background:none;border:0;color:#94a3b8;cursor:pointer;padding:4px}
+.v41-ai-x:hover{color:#fff}
+.v41-ai-log{flex:1;min-height:0;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
+.v41-msg{max-width:85%;padding:8px 10px;border-radius:12px;font-size:12px;line-height:1.5;word-break:break-word}
+.v41-msg.bot{background:#1e293b;align-self:flex-start;border-bottom-left-radius:4px}
+.v41-msg.me{background:#2563eb;color:#fff;align-self:flex-end;border-bottom-right-radius:4px}
+.v41-msg p{margin:0 0 4px}
+.v41-msg p:last-child{margin-bottom:0}
+.v41-dm-btn{margin-top:6px;padding:5px 10px;border-radius:8px;background:#0ea5e9;color:#fff;font-size:11px;font-weight:700;border:0;cursor:pointer}
+.v41-ai-chips{display:flex;flex-wrap:wrap;gap:4px;padding:6px 10px;border-top:1px solid #1e293b}
+.v41-ai-chips button{font-size:10px;padding:4px 8px;border-radius:999px;background:#1e293b;color:#cbd5e1;border:1px solid #334155;cursor:pointer}
+.v41-ai-chips button:hover{border-color:#3b82f6;color:#fff}
+.v41-ai-form{display:flex;gap:6px;padding:8px 10px;border-top:1px solid #1e293b}
+.v41-ai-form input{flex:1;min-width:0;background:#020617;border:1px solid #334155;border-radius:10px;padding:7px 10px;font-size:12px;color:#fff;outline:none}
+.v41-ai-form input:focus{border-color:#3b82f6}
+.v41-ai-form button{padding:7px 12px;border-radius:10px;background:#2563eb;color:#fff;font-size:12px;font-weight:700;border:0;cursor:pointer}
+.v41-stats{display:flex;gap:8px;align-items:center;background:#0f172a;border:1px solid #1e293b;border-radius:12px;padding:8px 10px;margin-bottom:12px}
+.v41-stats>div{flex:1;text-align:center}
+.v41-stats b{display:block;font-size:16px;color:#fff}
+.v41-stats span{font-size:9px;color:#64748b;text-transform:uppercase;letter-spacing:.4px}
+.v41-refresh{width:32px;height:32px;border-radius:8px;background:#1e293b;color:#94a3b8;border:0;cursor:pointer;flex:0 0 auto}
+.v41-refresh:hover{color:#fff}
+.v4-sug.v41{left:8px;bottom:8px;max-height:55%;min-width:180px;max-width:60%;overflow-y:auto}
+.v4-sug-item.on{background:#1e3a5f;color:#fff}
+
+/* ============================================================
+   MSZ MEDYA — v5 sade tema (sadece görünüm, mantık aynı)
+   ============================================================ */
+:root {
+  --bg: #0b0d12;
+  --surface: #13161d;
+  --surface-2: #1a1e27;
+  --surface-3: #232836;
+  --line: #262b36;
+  --text: #e6e9ef;
+  --muted: #8b93a7;
+  --subtle: #6b7385;
+  --accent: #6366f1;
+  --accent-hover: #7c7ff5;
+  --accent-soft: rgba(99, 102, 241, .14);
+  --danger: #ef4444;
+  --ring: rgba(99, 102, 241, .45);
+  --accent-2: #6366f1;
+  --radius: 14px;
+}
+html body {
+  background: var(--bg);
+  background-image: none;
+  color: var(--text);
+  letter-spacing: -0.005em;
+  -webkit-font-smoothing: antialiased;
+}
+html body .bg-slate-950 { background-color: var(--bg); }
+html body .bg-slate-900 { background-color: var(--surface); }
+html body .bg-slate-800 { background-color: var(--surface-2); }
+html body .bg-slate-700 { background-color: var(--surface-3); }
+html body .hover\:bg-slate-800:hover,
+html body .hover\:bg-slate-700:hover { background-color: var(--surface-3); }
+html body .border-slate-800 { border-color: var(--line); }
+html body .border-slate-700 { border-color: #323846; }
+html body .text-slate-100 { color: var(--text); }
+html body .text-slate-200 { color: #d4d8e1; }
+html body .text-slate-300 { color: #b9bfcc; }
+html body .text-slate-400 { color: var(--muted); }
+html body .text-slate-500 { color: var(--subtle); }
+html body .text-slate-600 { color: #4d5467; }
+html body .placeholder-slate-600::placeholder { color: var(--subtle); }
+html body .bg-blue-600 { background-color: var(--accent); background-image: none; }
+html body .hover\:bg-blue-500:hover { background-color: var(--accent-hover); }
+html body .bg-blue-500 { background-color: var(--accent); }
+html body .text-blue-400, html body .text-blue-500 { color: #818cf8; }
+html body .focus\:border-blue-500:focus { border-color: var(--accent); }
+html body .border-blue-500 { border-color: var(--accent); }
+html body .bg-emerald-600 { background-color: #10b981; background-image: none; }
+html body .shadow-xl, html body .shadow-2xl, html body .shadow-lg { box-shadow: 0 12px 32px -12px rgba(0,0,0,.55); }
+html body .shadow, html body .shadow-sm { box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+html body .rounded-2xl { border-radius: var(--radius); }
+html body .rounded-xl { border-radius: 11px; }
+
+/* Üst bar ve alt menü: daha sade, ince çizgi */
+html body header.sticky,
+html body header.md\:flex,
+html body header.md\:hidden {
+  background: rgba(19, 22, 29, .86) !important;
+  backdrop-filter: blur(12px) saturate(120%);
+  -webkit-backdrop-filter: blur(12px) saturate(120%);
+  border-bottom: 1px solid var(--line);
+  box-shadow: none;
+}
+html body #bottom-nav {
+  background: rgba(19, 22, 29, .94);
+  border-top: 1px solid var(--line);
+  backdrop-filter: blur(12px);
+}
+html body .bn-btn { color: var(--subtle); }
+html body .bn-btn.bn-active { color: var(--text); background: var(--accent-soft); }
+html body .bn-btn.bn-active i { color: #a5b4fc; }
+
+/* Kartlar: düz yüzey, ince kenarlık, gölge yok */
+html body main .bg-slate-900 {
+  box-shadow: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+html body .post-card { border-radius: var(--radius); }
+html body .post-card:hover { transform: none; box-shadow: none; border-color: #323846; }
+html body .game-card,
+html body .game-card-v4,
+html body .lib-code-card { border-radius: var(--radius); border-color: var(--line); }
+html body .game-card:hover,
+html body .game-card-v4:hover,
+html body .lib-code-card:hover { transform: none; box-shadow: none; }
+
+/* Butonlar ve girdiler */
+html body button { transition: background-color .15s, border-color .15s, color .15s, transform .15s; }
+html body input:not([type="checkbox"]):not([type="radio"]),
+html body textarea,
+html body select {
+  background-color: var(--bg) !important;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+html body input:focus, html body textarea:focus, html body select:focus {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* Modal: sakin arka plan, sade kart */
+html body .fixed.inset-0.bg-slate-950\/80,
+html body .fixed.inset-0.bg-slate-950\/90,
+html body .fixed.inset-0.bg-slate-950\/95 {
+  background-color: rgba(5, 6, 9, .72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+/* Rozet ve etiketler: tek tutarlı vurgu */
+html body .mention-link, html body .message-link, html body .post-link { color: #818cf8; }
+html body .mention-link:hover { color: #a5b4fc; }
+
+/* Sekme/chip düğmeleri biraz daha yumuşak */
+html body .rounded-full { border-radius: 999px; }
+html body ::selection { background: rgba(99, 102, 241, .35); }
+
+/* Scrollbar */
+html body .custom-scrollbar::-webkit-scrollbar-thumb { background: #2a2f3c; }
+
+/* Boşluk ve tipografi */
+html body h2, html body h3 { letter-spacing: -0.01em; }
+
+/* ============================================================
+   MSZ MEDYA — v5 yerleşim (sadece görünüm)
+   Masaüstü: sol ray + ortada akış · Mobil: yüzen alt menü
+   ============================================================ */
+:root { --rail: 248px; }
+
+/* ---- Giriş ekranı ---- */
+html body #auth-screen { padding: 24px; background: var(--bg); }
+html body #auth-screen > div {
+  max-width: 400px;
+  border-radius: 22px;
+  padding: 36px 32px;
+  box-shadow: 0 40px 80px -40px rgba(0,0,0,.8);
+}
+html body #auth-screen h1 { font-size: 24px; letter-spacing: -0.02em; }
+html body #auth-screen img { height: 44px; }
+html body #auth-screen input:not([type="checkbox"]) { padding-top: 12px; padding-bottom: 12px; font-size: 14px; }
+html body #auth-screen button[type="submit"],
+html body #auth-screen #login-form button:not(#tab-login-btn) { padding-top: 12px; padding-bottom: 12px; border-radius: 12px; font-size: 14px; }
+
+/* ---- Masaüstü: sol ray ---- */
+@media (min-width: 768px) {
+  html body header.md\:flex {
+    position: fixed;
+    top: 0; left: 0; bottom: 0;
+    width: var(--rail);
+    height: 100vh;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    padding: 22px 14px;
+    border-right: 1px solid var(--line);
+    border-bottom: none;
+    background: var(--surface);
+    z-index: 40;
+    gap: 6px;
+  }
+  html body header.md\:flex > div:first-child {
+    padding: 4px 10px 22px;
+    margin-bottom: 6px;
+  }
+  html body header.md\:flex > div:first-child img { height: 30px; }
+  html body header.md\:flex nav {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    flex: 1;
+    overflow-y: auto;
+  }
+  html body header.md\:flex nav button {
+    width: 100%;
+    justify-content: flex-start;
+    padding: 10px 12px;
+    border-radius: 10px;
+    font-size: 14px;
+  }
+  html body header.md\:flex nav button i { width: 18px; text-align: center; }
+  html body header.md\:flex > div:last-child {
+    margin-top: auto;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  html body header.md\:flex > div:last-child > button,
+  html body header.md\:flex > div:last-child > div > button:first-child {
+    width: 100%;
+  }
+  html body #main-app > main {
+    margin-left: var(--rail);
+    max-width: 1080px;
+    padding-left: 32px;
+    padding-right: 32px;
+    padding-top: 28px;
+  }
+  html body #tab-content-feed { gap: 28px; }
+  html body #tab-content-feed > div:first-child { max-width: 640px; }
+  html body #tab-content-feed > aside { position: sticky; top: 24px; align-self: start; }
+}
+
+/* ---- Mobil: üst bar ince, alt menü yüzen hap ---- */
+@media (max-width: 767px) {
+  html body header.md\:hidden { height: 56px; }
+  html body #bottom-nav {
+    left: 12px; right: 12px; bottom: 12px;
+    border-radius: 20px;
+    border: 1px solid var(--line);
+    box-shadow: 0 16px 40px -12px rgba(0,0,0,.7);
+    padding: 6px;
+    height: 64px;
+  }
+  html body .bn-btn { border-radius: 14px; }
+  html body #main-app > main { padding-left: 12px; padding-right: 12px; padding-top: 14px; }
+}
+
+/* ---- Gönderi kartları: ferah ve okunaklı ---- */
+html body .post-card {
+  padding: 18px 20px;
+  border-radius: 18px;
+  gap: 12px;
+}
+html body .post-card p { font-size: 15px; line-height: 1.6; }
+html body .post-card .text-xs { font-size: 12px; }
+
+/* ---- Yazma kutusu: çerçevesiz, sakin ---- */
+html body #tab-content-feed > div:first-child > div:first-child {
+  padding: 18px 20px;
+  border-radius: 18px;
+}
+html body #post-input {
+  background: transparent !important;
+  border: none !important;
+  padding: 6px 0 !important;
+  font-size: 16px;
+  line-height: 1.6;
+  box-shadow: none !important;
+}
+html body #submit-post-btn {
+  padding: 8px 18px;
+  border-radius: 999px;
+  font-size: 13px;
+  background-image: none;
+}
+
+/* ---- Akış başlığı ---- */
+html body #tab-content-feed h2 { font-size: 15px; font-weight: 700; }
+
+/* ---- Yan panel ---- */
+html body #tab-content-feed > aside > div { border-radius: 18px; padding: 18px; }
+html body #tab-content-feed > aside h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--subtle); }
+
+/* ---- Butonlar: hap biçimi ---- */
+html body button.rounded-lg { border-radius: 10px; }
+
+/* ---- Dropdown ve modal kartları ---- */
+html body #settings-dropdown { border-radius: 14px; box-shadow: 0 24px 48px -16px rgba(0,0,0,.7); }
+
+/* ============================================================
+   MSZ MEDYA — v5.1 düzeltmeler
+   1) Masaüstü profil menüsü yukarı açılır
+   2) Mesajlar: önce kullanıcı listesi, sonra ayrı sohbet ekranı
+   ============================================================ */
+
+/* 1) Sol rayda profil menüsü yukarı doğru açılsın */
+@media (min-width: 768px) {
+  html body header.md\:flex > div:last-child > div.relative { width: 100%; position: relative; }
+  html body header.md\:flex #settings-dropdown {
+    top: auto !important;
+    bottom: calc(100% + 8px) !important;
+    left: 0 !important;
+    right: auto !important;
+    width: 100% !important;
+    margin-top: 0 !important;
+    max-height: 70vh;
+    overflow-y: auto;
+  }
+}
+
+/* 2) Mesajlar: iki adımlı akış (CSS ile, :has() ile sohbetin açık olup olmadığını okuyarak) */
+html body #tab-content-messages {
+  grid-template-columns: 1fr !important;
+}
+/* Sohbet seçilmediyse: sadece kullanıcı listesi (ortalı, okunaklı genişlik) */
+html body #tab-content-messages:has(#dm-input-text[disabled]) > div:last-child {
+  display: none !important;
+}
+html body #tab-content-messages:has(#dm-input-text[disabled]) > div:first-child {
+  display: flex !important;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+}
+/* Kullanıcı seçildiyse: sadece sohbet ekranı, geri tuşuyla listeye dönülür */
+html body #tab-content-messages:has(#dm-input-text:not([disabled])) > div:first-child {
+  display: none !important;
+}
+html body #tab-content-messages:has(#dm-input-text:not([disabled])) > div:last-child {
+  display: flex !important;
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+}
+html body #v4-dm-back { display: flex !important; }
+html body #tab-content-messages > div:first-child #dm-users-list { padding: 8px; }
+html body #tab-content-messages > div:first-child #dm-users-list > * { border-radius: 12px; }
