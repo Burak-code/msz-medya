@@ -1,5 +1,5 @@
 // ============================================================
-// MSZ MEDYA v3.10 — HYBRID CORE (Firebase + MQTT)
+// MSZ MEDYA v3.11 — HYBRID CORE (Firebase + MQTT)
 // Firebase (Auth + Realtime DB) ve MQTT ile ilgili HER ŞEY burada.
 // script.js sadece buradaki fonksiyonları import edip kullanır.
 //
@@ -20,7 +20,8 @@ import {
   deleteUser, signOut
 } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-auth.js";
 import {
-  getDatabase, ref, set, get, onValue, remove
+  getDatabase, ref, set, get, onValue, remove,
+  query, orderByChild, limitToLast, endBefore
 } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-database.js";
 
 // ============================================================
@@ -66,19 +67,107 @@ const LOCAL_EMAIL_DOMAIN = 'mszmedya.local';
 function clean(obj) { return JSON.parse(JSON.stringify(obj)); }
 function listFrom(snap) { return snap.exists() ? Object.values(snap.val()).filter(Boolean) : []; }
 
+/** v3.11: HTML'e basılacak kullanıcı metni için kaçış (XSS koruması) */
+export function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
 /** Kullanıcı adını Firebase-güvenli hale getir: a-z 0-9 _ */
 export function sanitizeUsername(s) {
   return String(s || '').toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 30);
 }
 export function isValidUsername(s) { return /^[a-z0-9_]{2,30}$/.test(String(s || '')); }
 
-async function put(path, value, label) {
-  try { await set(ref(rtdb, path), clean(value)); return true; }
-  catch (e) { console.error('[core] ' + (label || path) + ' kaydedilemedi:', e); return false; }
+// ============================================================
+// v3.11: ÇEVRİMDIŞI KUYRUK (outbox)
+// Yazma ağ yokken ya da zaman aşımına uğrarsa localStorage'a alınır,
+// bağlantı gelince yeniden denenir. Yetki hataları kuyruğa alınmaz.
+// Tüm yazmalar tam değer (set) veya silme olduğu için tekrar denemek güvenlidir.
+// ============================================================
+const OUTBOX_KEY = 'msz_outbox_v1';
+const OUTBOX_MAX = 500;
+const WRITE_TIMEOUT_MS = 8000;
+let outboxBusy = false;
+
+function outboxLoad() { try { return JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]'); } catch (e) { return []; } }
+function outboxSave(q) { try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(q.slice(-OUTBOX_MAX))); } catch (e) {} }
+export function outboxCount() { return outboxLoad().length; }
+
+function outboxEnqueue(op, path, value) {
+  const q = outboxLoad().filter(x => x.path !== path); // aynı yol → son yazma kazanır
+  q.push({ op, path, value, t: Date.now() });
+  outboxSave(q);
 }
-async function del(path) {
-  try { await remove(ref(rtdb, path)); return true; }
-  catch (e) { return false; }
+function outboxDrop(path) {
+  const q = outboxLoad();
+  const r = q.filter(x => x.path !== path);
+  if (r.length !== q.length) outboxSave(r);
+}
+
+function withTimeout(promise) {
+  let timer;
+  const t = new Promise((_, rej) => {
+    timer = setTimeout(() => { const e = new Error('timeout'); e.code = 'core/timeout'; rej(e); }, WRITE_TIMEOUT_MS);
+  });
+  return Promise.race([promise, t]).finally(() => clearTimeout(timer));
+}
+function isOnline() { return typeof navigator === 'undefined' || navigator.onLine !== false; }
+function isTransient(e) {
+  if (e && e.code === 'core/timeout') return true;
+  const msg = String((e && e.message) || '');
+  return !/permission/i.test(msg) && /network|offline|unavailable|timeout/i.test(msg);
+}
+
+async function writeOp(op, path, value) {
+  if (!isOnline()) { outboxEnqueue(op, path, value); return false; }
+  try {
+    const p = op === 'set' ? set(ref(rtdb, path), value) : remove(ref(rtdb, path));
+    await withTimeout(p);
+    outboxDrop(path);
+    return true;
+  } catch (e) {
+    if (isTransient(e)) outboxEnqueue(op, path, value);
+    else console.error('[core] yazma reddedildi:', path, e);
+    return false;
+  }
+}
+async function put(path, value, label) {
+  const ok = await writeOp('set', path, clean(value));
+  if (!ok) console.warn('[core] ' + (label || path) + ' kuyruğa alındı veya reddedildi');
+  return ok;
+}
+async function del(path) { return writeOp('remove', path, null); }
+
+/** Bekleyen yazmaları sırayla gönderir. Kalıcı hatalar düşer, geçici olanlar kalır. */
+export async function flushOutbox() {
+  if (outboxBusy || !isOnline()) return outboxCount();
+  outboxBusy = true;
+  try {
+    const q = outboxLoad();
+    const rest = [];
+    for (const item of q) {
+      try {
+        const p = item.op === 'set' ? set(ref(rtdb, item.path), item.value) : remove(ref(rtdb, item.path));
+        await withTimeout(p);
+      } catch (e) {
+        if (isTransient(e)) rest.push(item);
+      }
+    }
+    // Gönderim sırasında eklenen yeni kayıtları koru
+    const cur = outboxLoad();
+    const isOld = x => q.some(y => y.path === x.path && y.t === x.t);
+    const added = cur.filter(x => !isOld(x));
+    const keptOld = rest.filter(r => !added.some(a => a.path === r.path));
+    outboxSave([...keptOld, ...added]);
+  } finally {
+    outboxBusy = false;
+  }
+  return outboxCount();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => { flushOutbox(); });
+  setTimeout(() => { flushOutbox(); }, 3000);
 }
 
 // ============================================================
@@ -222,13 +311,26 @@ export const removeDmFromFirebase = (msg) => del(`dms/${getChatId(msg.sender, ms
 export const saveDmRequestToFirebase = (req) => put('dm_requests/' + req.id, req, 'dm isteği');
 
 /** Sadece verilen partnerlerle olan sohbetleri çeker (kurallara uygun, tüm dms okunmaz) */
+/** v3.11: sayfalı gönderi. before = son gösterilen gönderinin createdAt değeri (ISO). */
+export async function fetchPostsPage(before, n = 20) {
+  const parts = [orderByChild('createdAt')];
+  if (before) parts.push(endBefore(before));
+  parts.push(limitToLast(n));
+  try {
+    const s = await get(query(ref(rtdb, 'posts'), ...parts));
+    const arr = listFrom(s);
+    arr.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    return arr;
+  } catch (e) { return null; }
+}
+
 export async function fetchDmsForPartners(username, partners) {
   const out = [];
   for (const p of partners) {
     if (!p || p === username) continue;
     const chatId = [username, p].sort().join('_');
     try {
-      const s = await get(ref(rtdb, 'dms/' + chatId));
+      const s = await get(query(ref(rtdb, 'dms/' + chatId), orderByChild('timestamp'), limitToLast(100)));
       out.push(...listFrom(s));
     } catch (e) {}
   }
@@ -276,10 +378,11 @@ export async function fetchAllFromFirebase(username, postLimit = 100) {
   const [users, posts, comments, groups, bans, dmReqs, games, codes] = await Promise.all([
     safe(async () => { const s = await get(ref(rtdb, 'users')); return s.exists() ? s.val() : {}; }, 'users'),
     safe(async () => {
-      const s = await get(ref(rtdb, 'posts'));
+      // Tüm gönderiler yerine sadece en yeni postLimit adet çekilir
+      const s = await get(query(ref(rtdb, 'posts'), orderByChild('createdAt'), limitToLast(postLimit)));
       const arr = listFrom(s);
       arr.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-      return arr.slice(0, postLimit);
+      return arr;
     }, 'posts'),
     safe(async () => {
       const s = await get(ref(rtdb, 'comments'));
@@ -323,8 +426,81 @@ export function subscribeGroupChatRealtime(groupId, cb) {
 // MQTT
 // ============================================================
 let mqttClient = null;
+let mqttOpts = null;              // son bağlantı ayarları (yeniden bağlanma için)
+let mqttAttempt = 0;
+let mqttRetryTimer = null;
+const RETRY_MAX_MS = 30000;
+const seenIds = new Set();        // v3.11: aynı yeni-kayıt mesajının ikinci kez işlenmesini önler
+const SEEN_MAX = 2000;
 
 export function isMqttLive() { return !!(mqttClient && mqttClient.connected); }
+
+function isDuplicate(data) {
+  if (!data || typeof data.type !== 'string') return false;
+  if (!/^(NEW_|DIRECT_MESSAGE)/.test(data.type)) return false;
+  const id = data.message?.id || data.post?.id || data.comment?.id || data.request?.id || data.group?.id || data.game?.id;
+  if (!id) return false;
+  const key = data.type + ':' + id;
+  if (seenIds.has(key)) return true;
+  seenIds.add(key);
+  if (seenIds.size > SEEN_MAX) seenIds.delete(seenIds.values().next().value);
+  return false;
+}
+
+function closeClient() {
+  if (mqttClient) { const c = mqttClient; mqttClient = null; try { c.end(true); } catch (e) {} }
+}
+
+/** v3.11: üstel geri çekilme (1s, 2s, 4s … en fazla 30s) */
+function scheduleMqttRetry() {
+  if (!mqttOpts || mqttRetryTimer) return;
+  const delay = Math.min(RETRY_MAX_MS, 1000 * Math.pow(2, mqttAttempt));
+  mqttAttempt++;
+  mqttOpts.onStatus?.('reconnecting');
+  mqttRetryTimer = setTimeout(() => {
+    mqttRetryTimer = null;
+    if (mqttOpts) openMqtt(mqttOpts);
+  }, delay);
+}
+
+function openMqtt(opts) {
+  closeClient();
+  const lib = globalThis.mqtt;
+  if (!lib) { opts.onStatus?.('error'); return null; }
+  let client;
+  try {
+    // reconnectPeriod 0: yeniden bağlanmayı kendi backoff mantığımız yönetir
+    client = lib.connect(BROKER_URL, {
+      clientId: opts.clientId, clean: true, connectTimeout: 10000, reconnectPeriod: 0, keepalive: 60
+    });
+  } catch (e) { opts.onStatus?.('error'); scheduleMqttRetry(); return null; }
+  mqttClient = client;
+
+  client.on('connect', () => {
+    if (client !== mqttClient) return;
+    mqttAttempt = 0;
+    (opts.topics || []).forEach(t => client.subscribe(t));
+    opts.onStatus?.('connected');
+    flushOutbox();
+    opts.onConnect?.();
+  });
+  client.on('message', (topic, payload) => {
+    if (client !== mqttClient) return;
+    try {
+      const data = JSON.parse(payload.toString());
+      if (isDuplicate(data)) return;
+      opts.onMessage?.(topic, data);
+    } catch (e) {}
+  });
+  client.on('error', () => { if (client === mqttClient) opts.onStatus?.('error'); });
+  client.on('offline', () => { if (client === mqttClient) opts.onStatus?.('offline'); });
+  client.on('close', () => {
+    if (client !== mqttClient) return;
+    opts.onStatus?.('offline');
+    scheduleMqttRetry();
+  });
+  return client;
+}
 
 /**
  * opts: { clientId, topics: [], onConnect(), onStatus(state), onMessage(topic, data) }
@@ -332,30 +508,9 @@ export function isMqttLive() { return !!(mqttClient && mqttClient.connected); }
  */
 export function mqttConnect(opts) {
   mqttDisconnect(); // çift bağlantıyı engelle
-  const lib = globalThis.mqtt;
-  if (!lib) { opts.onStatus?.('error'); return null; }
-  let client;
-  try {
-    client = lib.connect(BROKER_URL, {
-      clientId: opts.clientId, clean: true, connectTimeout: 10000, reconnectPeriod: 3000, keepalive: 60
-    });
-  } catch (e) { opts.onStatus?.('error'); return null; }
-  mqttClient = client;
-
-  client.on('connect', () => {
-    if (client !== mqttClient) return;
-    (opts.topics || []).forEach(t => client.subscribe(t));
-    opts.onStatus?.('connected');
-    opts.onConnect?.();
-  });
-  client.on('message', (topic, payload) => {
-    if (client !== mqttClient) return;
-    try { opts.onMessage?.(topic, JSON.parse(payload.toString())); } catch (e) {}
-  });
-  client.on('error', () => { if (client === mqttClient) opts.onStatus?.('error'); });
-  client.on('offline', () => { if (client === mqttClient) opts.onStatus?.('offline'); });
-  client.on('reconnect', () => { if (client === mqttClient) opts.onStatus?.('reconnecting'); });
-  return client;
+  mqttOpts = opts;
+  mqttAttempt = 0;
+  return openMqtt(opts);
 }
 
 /** payload obje de olabilir string de. Bağlı değilse false döner. */
@@ -369,14 +524,12 @@ export function mqttPublish(topic, payload) {
 export function mqttSubscribe(topic) { if (isMqttLive()) mqttClient.subscribe(topic); }
 export function mqttUnsubscribe(topic) { if (isMqttLive()) mqttClient.unsubscribe(topic); }
 export function mqttDisconnect() {
-  if (mqttClient) {
-    const c = mqttClient;
-    mqttClient = null;
-    try { c.end(true); } catch (e) {}
-  }
+  mqttOpts = null;                 // kullanıcı kapattıysa yeniden bağlanma yok
+  if (mqttRetryTimer) { clearTimeout(mqttRetryTimer); mqttRetryTimer = null; }
+  closeClient();
 }
 
-console.log('%c[MSZ] HYBRID CORE v3.10 yüklendi (Firebase + MQTT)', 'color:#06b6d4;font-weight:bold');
+console.log('%c[MSZ] HYBRID CORE v3.11 yüklendi (Firebase + MQTT)', 'color:#06b6d4;font-weight:bold');
 
 // v3.9: şikayet / anket / yazıyor-görüldü
 export const mszSet = (p, v) => put(p, v, p);
