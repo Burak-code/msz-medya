@@ -1185,7 +1185,7 @@ function openDmRequestModal(requestId) {
   const req = dmRequestsDb.find(r => r.id === requestId);
   if (!req) return;
   const fromUser = ensureUserExists(req.from, { fullname: req.fromFullname, avatarUrl: req.fromAvatar, color: req.fromColor });
-  $('dm-request-modal-body').innerHTML = `<div class="flex items-center gap-3 bg-slate-950 p-3 rounded-xl border border-slate-800"><div class="w-12 h-12 shrink-0">${renderAvatar(fromUser, "w-12 h-12 text-base")}</div><div><div class="font-bold text-sm text-white">${getUserDisplayName(fromUser)}</div><div class="text-xs text-slate-500">@${fromUser.username}</div></div></div><p class="text-xs text-slate-300"><strong class="text-blue-400">@${req.from}</strong> sana mesaj isteği gönderdi.</p><div class="flex justify-end gap-2 pt-2"><button onclick="rejectDmRequest('${req.id}')" class="px-4 py-2 bg-red-500/10 text-red-400 text-xs font-semibold rounded-xl">Reddet</button><button onclick="acceptDmRequest('${req.id}')" class="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-xl">Kabul Et</button></div>`;
+  $('dm-request-modal-body').innerHTML = `<div class="flex items-center gap-3 bg-slate-950 p-3 rounded-xl border border-slate-800"><div class="w-12 h-12 shrink-0">${renderAvatar(fromUser, "w-12 h-12 text-base")}</div><div><div class="font-bold text-sm text-white">${getUserDisplayName(fromUser)}</div><div class="text-xs text-slate-500">@${escapeHtml(fromUser.username)}</div></div></div><p class="text-xs text-slate-300"><strong class="text-blue-400">@${escapeHtml(req.from)}</strong> sana mesaj isteği gönderdi.</p><div class="flex justify-end gap-2 pt-2"><button onclick="rejectDmRequest('${req.id}')" class="px-4 py-2 bg-red-500/10 text-red-400 text-xs font-semibold rounded-xl">Reddet</button><button onclick="acceptDmRequest('${req.id}')" class="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-xl">Kabul Et</button></div>`;
   const m = $('dm-request-modal');
   if (m) { m.classList.remove('hidden'); m.style.display = 'flex'; }
 }
@@ -3317,7 +3317,7 @@ function renderChatMessages() {
     if (m.replyTo) {
       const origMsg = dmsDb.find(x => x.id === m.replyTo.id);
       const replyText = origMsg ? (origMsg.text || '').substring(0, 60) : (m.replyTo.text || '');
-      content += `<div class="text-[10px] ${isMe ? 'bg-blue-700/50 text-blue-100' : 'bg-slate-700 text-slate-300'} rounded-lg p-1.5 mb-1.5 border-l-2 border-blue-400"><div class="font-bold">@${m.replyTo.sender}</div><div class="truncate">${escapeHtml(replyText)}</div></div>`;
+      content += `<div class="text-[10px] ${isMe ? 'bg-blue-700/50 text-blue-100' : 'bg-slate-700 text-slate-300'} rounded-lg p-1.5 mb-1.5 border-l-2 border-blue-400"><div class="font-bold">@${escapeHtml(m.replyTo.sender)}</div><div class="truncate">${escapeHtml(replyText)}</div></div>`;
     }
     content += renderText(m.text);
     if (m.attachment) {
@@ -3558,7 +3558,7 @@ function renderModBannedList() {
   if (activeBans.length === 0) { container.innerHTML = `<div class="text-center text-xs text-slate-500 py-4">Banlı kullanıcı yok.</div>`; return; }
   container.innerHTML = activeBans.map(b => {
     const u = ensureUserExists(b.username);
-    return `<div class="mod-banned-card rounded-xl p-3 flex items-center justify-between gap-2 flex-wrap"><div class="flex items-center gap-2 min-w-0 flex-1"><div class="w-8 h-8 shrink-0">${renderAvatar(u, "w-8 h-8 text-xs")}</div><div class="min-w-0"><div class="flex items-center gap-1 flex-wrap"><span class="font-bold text-xs text-red-200">${getUserDisplayName(u)}</span><span class="text-[9px] text-slate-500">@${b.username}</span></div><p class="text-[10px] text-red-300/70 truncate">Sebep: ${escapeHtml(b.reason)}</p><p class="text-[9px] text-slate-500">Banlayan: @${b.by} • Kalan: ${getBanRemaining(b)}</p></div></div><button onclick="modUnbanUser('${b.username}')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold rounded-lg transition shrink-0"><i class="fa-solid fa-unlock mr-1"></i>Kaldır</button></div>`;
+    return `<div class="mod-banned-card rounded-xl p-3 flex items-center justify-between gap-2 flex-wrap"><div class="flex items-center gap-2 min-w-0 flex-1"><div class="w-8 h-8 shrink-0">${renderAvatar(u, "w-8 h-8 text-xs")}</div><div class="min-w-0"><div class="flex items-center gap-1 flex-wrap"><span class="font-bold text-xs text-red-200">${getUserDisplayName(u)}</span><span class="text-[9px] text-slate-500">@${escapeHtml(b.username)}</span></div><p class="text-[10px] text-red-300/70 truncate">Sebep: ${escapeHtml(b.reason)}</p><p class="text-[9px] text-slate-500">Banlayan: @${escapeHtml(b.by)} • Kalan: ${getBanRemaining(b)}</p></div></div><button onclick="modUnbanUser('${b.username}')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold rounded-lg transition shrink-0"><i class="fa-solid fa-unlock mr-1"></i>Kaldır</button></div>`;
   }).join('');
 }
 function filterModUserSearch() {
